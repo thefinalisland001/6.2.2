@@ -89,9 +89,11 @@ public:
                      esp_lcd_panel_io_handle_t panel_io2, esp_lcd_panel_handle_t panel2,
                      int width, int height, int offset_x, int offset_y,
                      bool mirror_x, bool mirror_y, bool swap_xy);
+    ~DualScreenDisplay();
 private:
     esp_lcd_panel_io_handle_t panel_io2_ = nullptr;
     esp_lcd_panel_handle_t panel2_ = nullptr;
+    static void dual_screen_flush_callback(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map);
 };
 
 #endif // LCD_DISPLAY_H

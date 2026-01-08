@@ -41,17 +41,17 @@ private:
     esp_lcd_panel_io_handle_t lcd_io2 = NULL;
     esp_lcd_panel_handle_t lcd_panel2 = NULL;
 
-    // TODO: lcd_mutex，需要检查
-    // SemaphoreHandle_t lcd_mutex = NULL;
-    // void lcd_mutex_init(void) {
-    //     if (lcd_mutex == NULL) {
-    //         lcd_mutex = xSemaphoreCreateMutex();
-    //         if (lcd_mutex == NULL) {
-    //             ESP_LOGE("LCD", "Failed to create LCD mutex");
-    //             abort();
-    //         }
-    //     }
-    // }
+    // LCD 互斥锁，用于保护双屏访问
+    SemaphoreHandle_t lcd_mutex = NULL;
+    void lcd_mutex_init(void) {
+        if (lcd_mutex == NULL) {
+            lcd_mutex = xSemaphoreCreateMutex();
+            if (lcd_mutex == NULL) {
+                ESP_LOGE(TAG, "Failed to create LCD mutex");
+                abort();
+            }
+        }
+    }
 
     void InitializeButtons() {
         boot_button_.OnClick([this]() {
@@ -88,6 +88,10 @@ private:
             //     ESP_LOGW(TAG, "Please enable VB6824_OTA_SUPPORT");
             // }
         });
+        
+        if (BOOT_BUTTON_GPIO == GPIO_NUM_NC) {
+            ESP_LOGI(TAG, "Physical button not available. Touch button events will be logged when triggered.");
+        }
     }
 
     // GC9A01-SPI1初始化-用于显示小智
@@ -180,18 +184,16 @@ private:
     }
 
     //初始化双屏
-    // TODO: 目标项目没有 DualScreenDisplay 类，需要实现或使用替代方案
-    // 暂时使用单屏显示作为占位符
     void InitializeDualScreenEye(){
         InitializeSpiEye1();
         InitializeSpiEye2();
         InitializeGc9a01DisplayEye1();
         InitializeGc9a01DisplayEye2();
 
-        // TODO: 需要实现 DualScreenDisplay 类或使用替代方案
-        // 暂时只使用第一个屏幕
-        display_ = new SpiLcdDisplay(
+        // 创建双屏显示对象
+        display_ = new DualScreenDisplay(
             lcd_io1, lcd_panel1,
+            lcd_io2, lcd_panel2,
             DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
             DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY
         );
@@ -265,7 +267,7 @@ public:
         InitializeButtons();
         // TODO: 需要适配物联网初始化
         // InitializeIot();
-        // lcd_mutex_init();
+        lcd_mutex_init();
         InitializeDualScreenEye();
         InitializeTouchButton();
         ESP_LOGI(TAG, "Touch button initialization completed");

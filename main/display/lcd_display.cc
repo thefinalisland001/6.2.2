@@ -12,6 +12,7 @@
 #include <esp_lvgl_port.h>
 #include <esp_psram.h>
 #include <cstring>
+#include <cassert>
 
 #include "board.h"
 
@@ -288,6 +289,126 @@ MipiLcdDisplay::MipiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel
     SetupUI();
 }
 
+// DualScreenDisplay implementation
+// 用于存储双屏信息的结构体
+struct dual_screen_data_t {
+    esp_lcd_panel_handle_t panel1;
+    esp_lcd_panel_handle_t panel2;
+};
+
+// 双屏刷新回调函数
+void DualScreenDisplay::dual_screen_flush_callback(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
+    assert(disp != NULL);
+    dual_screen_data_t *screen_data = (dual_screen_data_t *)lv_display_get_user_data(disp);
+    assert(screen_data != NULL);
+    assert(screen_data->panel1 != NULL);
+    assert(screen_data->panel2 != NULL);
+
+    // 交换字节序（RGB565）
+    size_t len = lv_area_get_size(area);
+    lv_draw_sw_rgb565_swap(px_map, len);
+
+    const int x_start = area->x1;
+    const int x_end = area->x2;
+    const int y_start = area->y1;
+    const int y_end = area->y2;
+
+    // 同时刷新到两个屏幕
+    esp_lcd_panel_draw_bitmap(screen_data->panel1, x_start, y_start, x_end + 1, y_end + 1, px_map);
+    esp_lcd_panel_draw_bitmap(screen_data->panel2, x_start, y_start, x_end + 1, y_end + 1, px_map);
+
+    // 通知 LVGL 刷新完成
+    lv_disp_flush_ready(disp);
+}
+
+DualScreenDisplay::DualScreenDisplay(esp_lcd_panel_io_handle_t panel_io1, esp_lcd_panel_handle_t panel1,
+                                     esp_lcd_panel_io_handle_t panel_io2, esp_lcd_panel_handle_t panel2,
+                                     int width, int height, int offset_x, int offset_y,
+                                     bool mirror_x, bool mirror_y, bool swap_xy)
+    : LcdDisplay(panel_io1, panel1, width, height), panel_io2_(panel_io2), panel2_(panel2) {
+    // DualScreenDisplay 同时使用两个屏幕显示相同内容
+
+    // 初始化两个屏幕（绘制白色背景）
+    std::vector<uint16_t> buffer(width_, 0xFFFF);
+    for (int y = 0; y < height_; y++) {
+        esp_lcd_panel_draw_bitmap(panel_, 0, y, width_, y + 1, buffer.data());
+        esp_lcd_panel_draw_bitmap(panel2_, 0, y, width_, y + 1, buffer.data());
+    }
+
+    // 初始化 LVGL
+    lv_init();
+#if CONFIG_SPIRAM
+    size_t psram_mb = esp_psram_get_size() / (1024 * 1024);
+    lv_image_cache_resize(psram_mb >= 8 ? (2 * 1024 * 1024) : (512 * 1024), true);
+#endif
+
+    // 初始化 LVGL port
+    lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
+    port_cfg.task_priority = 1;
+#if CONFIG_SOC_CPU_CORES_NUM > 1
+    port_cfg.task_affinity = 1;
+#endif
+    ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
+
+    // 添加显示
+    const lvgl_port_display_cfg_t display_cfg = {
+        .io_handle = panel_io_,
+        .panel_handle = panel_,
+        .control_handle = nullptr,
+        .buffer_size = static_cast<uint32_t>(width_ * 20),
+        .double_buffer = false,
+        .trans_size = 0,
+        .hres = static_cast<uint32_t>(width_),
+        .vres = static_cast<uint32_t>(height_),
+        .monochrome = false,
+        .rotation = {.swap_xy = swap_xy, .mirror_x = mirror_x, .mirror_y = mirror_y},
+        .color_format = LV_COLOR_FORMAT_RGB565,
+        .flags = {.buff_dma = 1, .buff_spiram = 0, .sw_rotate = 0, .swap_bytes = 1, .full_refresh = 0, .direct_mode = 0},
+    };
+    display_ = lvgl_port_add_disp(&display_cfg);
+    if (!display_) {
+        ESP_LOGE(TAG, "Failed to add display");
+        return;
+    }
+
+    // 设置双屏刷新
+    dual_screen_data_t *screen_data = new dual_screen_data_t;
+    screen_data->panel1 = panel_;
+    screen_data->panel2 = panel2_;
+    lv_display_set_user_data(display_, screen_data);
+    lv_display_set_flush_cb(display_, dual_screen_flush_callback);
+    if (offset_x || offset_y) {
+        lv_display_set_offset(display_, offset_x, offset_y);
+    }
+
+    SetupUI();
+    // 创建全屏图片显示
+    DisplayLockGuard lock(this);
+    auto screen = lv_screen_active();
+    
+    // 设置屏幕背景为白色
+    lv_obj_set_style_bg_color(screen, lv_color_white(), 0);
+    lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
+
+}
+
+DualScreenDisplay::~DualScreenDisplay() {
+    // 清理 user_data
+    if (display_ != nullptr) {
+        dual_screen_data_t *screen_data = (dual_screen_data_t *)lv_display_get_user_data(display_);
+        if (screen_data != nullptr) {
+            delete screen_data;
+        }
+    }
+    
+    // 清理第二个屏幕
+    if (panel2_ != nullptr) {
+        esp_lcd_panel_del(panel2_);
+    }
+    if (panel_io2_ != nullptr) {
+        esp_lcd_panel_io_del(panel_io2_);
+    }
+}
 
 LcdDisplay::~LcdDisplay() {
     SetPreviewImage(nullptr);
