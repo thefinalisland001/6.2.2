@@ -31,6 +31,7 @@
 #define MAIN_EVENT_START_LISTENING      (1 << 10)
 #define MAIN_EVENT_STOP_LISTENING       (1 << 11)
 #define MAIN_EVENT_STATE_CHANGED        (1 << 12)
+#define MAIN_EVENT_LONG_PRESS           (1 << 13)
 
 
 enum AecMode {
@@ -114,6 +115,18 @@ public:
     AudioService& GetAudioService() { return audio_service_; }
     
     /**
+     * Turn on LED with specified brightness
+     * @param brightness LED brightness (0-100), 100 for LED1, 50 for LED2
+     */
+    void TurnOnLed(uint8_t brightness);
+    
+    /**
+     * Handle long press event (event-based, thread-safe)
+     * Sends MAIN_EVENT_LONG_PRESS to be handled in Run()
+     */
+    void OnLongPress();
+    
+    /**
      * Reset protocol resources (thread-safe)
      * Can be called from any task to release resources allocated after network connected
      * This includes closing audio channel, resetting protocol and ota objects
@@ -149,6 +162,7 @@ private:
     void HandleToggleChatEvent();
     void HandleStartListeningEvent();
     void HandleStopListeningEvent();
+    void HandleLongPressEvent();
     void HandleNetworkConnectedEvent();
     void HandleNetworkDisconnectedEvent();
     void HandleActivationDoneEvent();

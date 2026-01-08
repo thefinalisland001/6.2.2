@@ -82,4 +82,16 @@ public:
                    bool mirror_x, bool mirror_y, bool swap_xy);
 };
 
+// Dual Screen Display (SPIË«ÆÁÇý¶¯)
+class DualScreenDisplay : public LcdDisplay {
+public:
+    DualScreenDisplay(esp_lcd_panel_io_handle_t panel_io1, esp_lcd_panel_handle_t panel1,
+                     esp_lcd_panel_io_handle_t panel_io2, esp_lcd_panel_handle_t panel2,
+                     int width, int height, int offset_x, int offset_y,
+                     bool mirror_x, bool mirror_y, bool swap_xy);
+private:
+    esp_lcd_panel_io_handle_t panel_io2_ = nullptr;
+    esp_lcd_panel_handle_t panel2_ = nullptr;
+};
+
 #endif // LCD_DISPLAY_H

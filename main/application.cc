@@ -9,6 +9,8 @@
 #include "mcp_server.h"
 #include "assets.h"
 #include "settings.h"
+#include "led/gpio_led.h"
+#include "led/single_led.h"
 
 #include <cstring>
 #include <esp_log.h>
@@ -70,8 +72,12 @@ void Application::Initialize() {
 
     // Setup the audio service
     auto codec = board.GetAudioCodec();
-    audio_service_.Initialize(codec);
-    audio_service_.Start();
+    if (codec != nullptr) {
+        audio_service_.Initialize(codec);
+        audio_service_.Start();
+    } else {
+        ESP_LOGW(TAG, "Audio codec not available, skipping audio service initialization");
+    }
 
     AudioServiceCallbacks callbacks;
     callbacks.on_send_queue_available = [this]() {
@@ -213,6 +219,10 @@ void Application::Run() {
 
         if (bits & MAIN_EVENT_STOP_LISTENING) {
             HandleStopListeningEvent();
+        }
+
+        if (bits & MAIN_EVENT_LONG_PRESS) {
+            HandleLongPressEvent();
         }
 
         if (bits & MAIN_EVENT_SEND_AUDIO) {
@@ -667,6 +677,10 @@ void Application::StopListening() {
     xEventGroupSetBits(event_group_, MAIN_EVENT_STOP_LISTENING);
 }
 
+void Application::OnLongPress() {
+    xEventGroupSetBits(event_group_, MAIN_EVENT_LONG_PRESS);
+}
+
 void Application::HandleToggleChatEvent() {
     auto state = GetDeviceState();
     
@@ -689,6 +703,9 @@ void Application::HandleToggleChatEvent() {
     }
 
     if (state == kDeviceStateIdle) {
+        // 短按：亮灯1（100%亮度）
+        TurnOnLed(100);
+        
         if (!protocol_->IsAudioChannelOpened()) {
             SetDeviceState(kDeviceStateConnecting);
             if (!protocol_->OpenAudioChannel()) {
@@ -749,6 +766,11 @@ void Application::HandleStopListeningEvent() {
         }
         SetDeviceState(kDeviceStateIdle);
     }
+}
+
+void Application::HandleLongPressEvent() {
+    // 长按：亮灯2（50%亮度）
+    TurnOnLed(50);
 }
 
 void Application::HandleWakeWordDetectedEvent() {
@@ -1050,6 +1072,26 @@ void Application::ResetProtocol() {
         }
         // Reset protocol
         protocol_.reset();
+    });
+}
+
+void Application::TurnOnLed(uint8_t brightness) {
+    Schedule([this, brightness]() {
+        auto& board = Board::GetInstance();
+        auto led = board.GetLed();
+        
+        // 控制LED（支持GpioLed和SingleLed）
+        if (auto* gpio_led = dynamic_cast<GpioLed*>(led)) {
+            gpio_led->SetBrightness(brightness);
+            gpio_led->TurnOn();
+            ESP_LOGI(TAG, "LED turned on with brightness %d", brightness);
+        } else if (auto* single_led = dynamic_cast<SingleLed*>(led)) {
+            // 将亮度值（0-100）转换为RGB值（0-255）
+            uint8_t rgb_value = (brightness * 255) / 100;
+            single_led->SetColor(rgb_value, rgb_value, rgb_value);
+            single_led->TurnOn();
+            ESP_LOGI(TAG, "LED turned on with brightness %d (RGB: %d)", brightness, rgb_value);
+        }
     });
 }
 

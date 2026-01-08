@@ -288,6 +288,7 @@ MipiLcdDisplay::MipiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel
     SetupUI();
 }
 
+
 LcdDisplay::~LcdDisplay() {
     SetPreviewImage(nullptr);
     
