@@ -2,20 +2,42 @@
 #define _BOARD_CONFIG_H_
 
 #include <driver/gpio.h>
+#include <esp_codec_dev_defaults.h>
 
-#define BOOT_BUTTON_GPIO        GPIO_NUM_NC
+#define BOOT_BUTTON_GPIO        GPIO_NUM_46
 
 // ML307 4G Module Pins
 #define ML307_TX_PIN            GPIO_NUM_12 // Connect to module RX
 #define ML307_RX_PIN            GPIO_NUM_11 // Connect to module TX
 
-#define CODEC_TX_GPIO           GPIO_NUM_45
-#define CODEC_RX_GPIO           GPIO_NUM_48
+/*==========ES8311 Audio Codec============ */
+#define AUDIO_INPUT_SAMPLE_RATE  24000
+#define AUDIO_OUTPUT_SAMPLE_RATE 24000
 
-/*==========Ğ¡ÖÇ+Ä§ÑÛ============ */
-/* LCD size */
-#define GC9A01_LCD_H_RES   (240)
-#define GC9A01_LCD_V_RES   (240)
+// I2C pins for ES8311
+#define AUDIO_CODEC_I2C_SDA_PIN  GPIO_NUM_5
+#define AUDIO_CODEC_I2C_SCL_PIN  GPIO_NUM_4
+#define AUDIO_CODEC_ES8311_ADDR  ES8311_CODEC_DEFAULT_ADDR
+
+// I2S pins for ES8311
+#define AUDIO_I2S_GPIO_MCLK     GPIO_NUM_6      // I2S_MCLK
+#define AUDIO_I2S_GPIO_BCLK     GPIO_NUM_7      // I2S_SCLK (Serial Clock)
+#define AUDIO_I2S_GPIO_WS       GPIO_NUM_16     // I2S_LRCK (Left/Right Clock)
+#define AUDIO_I2S_GPIO_DOUT     GPIO_NUM_17     // I2S_ASDOUT (Speaker Data Out)
+#define AUDIO_I2S_GPIO_DIN      GPIO_NUM_15     // I2S_DSDIN (Mic Data In)
+
+// PA (Power Amplifier) control pin
+#define AUDIO_CODEC_PA_PIN      GPIO_NUM_18
+
+/*==========Battery ADC============ */
+#define BATTERY_ADC_PIN         GPIO_NUM_9
+#define BATTERY_ADC_UNIT        ADC_UNIT_1
+#define BATTERY_ADC_CHANNEL     ADC_CHANNEL_8
+
+/*==========åŒçœ¼åœ†å½¢LCD (0.99å¯¸ 128x128)============ */
+/* LCD size - 0.99å¯¸åœ†å½¢TFT LCD */
+#define GC9A01_LCD_H_RES   (128)
+#define GC9A01_LCD_V_RES   (128)
 /* LCD settings */
 #define GC9A01_LCD_SPI1_NUM         (SPI3_HOST)
 #define GC9A01_LCD_SPI2_NUM         (SPI2_HOST)
@@ -25,7 +47,7 @@
 #define GC9A01_LCD_COLOR_SPACE     (ESP_LCD_COLOR_SPACE_RGB)
 #define GC9A01_LCD_BITS_PER_PIXEL  (16)
 #define GC9A01_LCD_DRAW_BUFF_DOUBLE (1)
-#define GC9A01_LCD_DRAW_BUFF_HEIGHT (240)
+#define GC9A01_LCD_DRAW_BUFF_HEIGHT (128)
 #define GC9A01_LCD_BL_ON_LEVEL     (1)
 /* LCD-SPI2 pins */
 #define GC9A01_SPI2_LCD_GPIO_SCLK       (GPIO_NUM_38)
@@ -45,46 +67,24 @@
 #define GC9A01_SPI1_LCD_GPIO_BL         (GPIO_NUM_NC)
 #define GC9A01_SPI1_LCD_GPIO_MISO       (GPIO_NUM_NC)
 
-//·Ö±æÂÊ
-#define DISPLAY_WIDTH   240
-#define DISPLAY_HEIGHT  240
-//¾µÏñºÍÖá½»»»
-#define DISPLAY_MIRROR_X true
+// åˆ†è¾¨ç‡ (0.99å¯¸ 128x128 åœ†å½¢LCD)
+#define DISPLAY_WIDTH   128
+#define DISPLAY_HEIGHT  128
+//ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½á½»ï¿½ï¿½
+#define DISPLAY_MIRROR_X false
 #define DISPLAY_MIRROR_Y false
 #define DISPLAY_SWAP_XY false
-//Ä¬ÈÏ²»ÆôÓÃÑÕÉ«·´×ª¡£
+//Ä¬ï¿½Ï²ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½É«ï¿½ï¿½×ªï¿½ï¿½
 #define DISPLAY_INVERT_COLOR    true
-//RGBË³Ğò - ×¢Òâ£ºÔÚÄ¿±êÏîÄ¿ÖĞ£¬Õâ¸öÖµÔÚÔËĞĞÊ±ÉèÖÃ£¬²»ÔÚÕâÀï¶¨Òå
+//RGBË³ï¿½ï¿½ - ×¢ï¿½â£ºï¿½ï¿½Ä¿ï¿½ï¿½ï¿½ï¿½Ä¿ï¿½Ğ£ï¿½ï¿½ï¿½ï¿½Öµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê±ï¿½ï¿½ï¿½Ã£ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¶¨ï¿½ï¿½
 // #define DISPLAY_RGB_ORDER  LCD_RGB_ENDIAN_BGR
-//Æ«ÒÆÁ¿
+//Æ«ï¿½ï¿½ï¿½ï¿½
 #define DISPLAY_OFFSET_X  0
 #define DISPLAY_OFFSET_Y  0
-//±³¹âÊä³öÈ¡·´
+//ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½È¡ï¿½ï¿½
 #define DISPLAY_BACKLIGHT_OUTPUT_INVERT true
 #define DISPLAY_BACKLIGHT_PIN GPIO_NUM_NC
 #define DISPLAY_SPI_SCLK_HZ     (40 * 1000 * 1000)
-
-//camera
-/* Camera pins */
-#define CAMERA_PIN_PWDN -1
-#define CAMERA_PIN_RESET -1
-#define CAMERA_PIN_XCLK GPIO_NUM_16
-#define CAMERA_PIN_SIOD GPIO_NUM_4
-#define CAMERA_PIN_SIOC GPIO_NUM_5
-
-#define CAMERA_PIN_D7 GPIO_NUM_15
-#define CAMERA_PIN_D6 GPIO_NUM_17
-#define CAMERA_PIN_D5 GPIO_NUM_18
-#define CAMERA_PIN_D4 GPIO_NUM_47
-#define CAMERA_PIN_D3 GPIO_NUM_10
-#define CAMERA_PIN_D2 GPIO_NUM_3
-#define CAMERA_PIN_D1 GPIO_NUM_9
-#define CAMERA_PIN_D0 GPIO_NUM_21
-#define CAMERA_PIN_VSYNC GPIO_NUM_6
-#define CAMERA_PIN_HREF GPIO_NUM_7
-#define CAMERA_PIN_PCLK GPIO_NUM_8
-
-#define XCLK_FREQ_HZ 20000000
 
 #endif // _BOARD_CONFIG_H_
 

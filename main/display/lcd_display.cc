@@ -290,13 +290,13 @@ MipiLcdDisplay::MipiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel
 }
 
 // DualScreenDisplay implementation
-// ÓÃÓÚ´æ´¢Ë«ÆÁĞÅÏ¢µÄ½á¹¹Ìå
+// ï¿½ï¿½ï¿½Ú´æ´¢Ë«ï¿½ï¿½ï¿½ï¿½Ï¢ï¿½Ä½á¹¹ï¿½ï¿½
 struct dual_screen_data_t {
     esp_lcd_panel_handle_t panel1;
     esp_lcd_panel_handle_t panel2;
 };
 
-// Ë«ÆÁË¢ĞÂ»Øµ÷º¯Êı
+// Ë«ï¿½ï¿½Ë¢ï¿½Â»Øµï¿½ï¿½ï¿½ï¿½ï¿½
 void DualScreenDisplay::dual_screen_flush_callback(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
     assert(disp != NULL);
     dual_screen_data_t *screen_data = (dual_screen_data_t *)lv_display_get_user_data(disp);
@@ -304,7 +304,7 @@ void DualScreenDisplay::dual_screen_flush_callback(lv_display_t *disp, const lv_
     assert(screen_data->panel1 != NULL);
     assert(screen_data->panel2 != NULL);
 
-    // ½»»»×Ö½ÚĞò£¨RGB565£©
+    // ï¿½ï¿½ï¿½ï¿½ï¿½Ö½ï¿½ï¿½ï¿½RGB565ï¿½ï¿½
     size_t len = lv_area_get_size(area);
     lv_draw_sw_rgb565_swap(px_map, len);
 
@@ -313,11 +313,11 @@ void DualScreenDisplay::dual_screen_flush_callback(lv_display_t *disp, const lv_
     const int y_start = area->y1;
     const int y_end = area->y2;
 
-    // Í¬Ê±Ë¢ĞÂµ½Á½¸öÆÁÄ»
+    // Í¬Ê±Ë¢ï¿½Âµï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä»
     esp_lcd_panel_draw_bitmap(screen_data->panel1, x_start, y_start, x_end + 1, y_end + 1, px_map);
     esp_lcd_panel_draw_bitmap(screen_data->panel2, x_start, y_start, x_end + 1, y_end + 1, px_map);
 
-    // Í¨Öª LVGL Ë¢ĞÂÍê³É
+    // Í¨Öª LVGL Ë¢ï¿½ï¿½ï¿½ï¿½ï¿½
     lv_disp_flush_ready(disp);
 }
 
@@ -326,23 +326,23 @@ DualScreenDisplay::DualScreenDisplay(esp_lcd_panel_io_handle_t panel_io1, esp_lc
                                      int width, int height, int offset_x, int offset_y,
                                      bool mirror_x, bool mirror_y, bool swap_xy)
     : LcdDisplay(panel_io1, panel1, width, height), panel_io2_(panel_io2), panel2_(panel2) {
-    // DualScreenDisplay Í¬Ê±Ê¹ÓÃÁ½¸öÆÁÄ»ÏÔÊ¾ÏàÍ¬ÄÚÈİ
+    // DualScreenDisplay Í¬Ê±Ê¹ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä»ï¿½ï¿½Ê¾ï¿½ï¿½Í¬ï¿½ï¿½ï¿½ï¿½
 
-    // ³õÊ¼»¯Á½¸öÆÁÄ»£¨»æÖÆ°×É«±³¾°£©
+    // ï¿½ï¿½Ê¼ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä»ï¿½ï¿½ï¿½ï¿½ï¿½Æ°ï¿½É«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
     std::vector<uint16_t> buffer(width_, 0xFFFF);
     for (int y = 0; y < height_; y++) {
         esp_lcd_panel_draw_bitmap(panel_, 0, y, width_, y + 1, buffer.data());
         esp_lcd_panel_draw_bitmap(panel2_, 0, y, width_, y + 1, buffer.data());
     }
 
-    // ³õÊ¼»¯ LVGL
+    // ï¿½ï¿½Ê¼ï¿½ï¿½ LVGL
     lv_init();
 #if CONFIG_SPIRAM
     size_t psram_mb = esp_psram_get_size() / (1024 * 1024);
     lv_image_cache_resize(psram_mb >= 8 ? (2 * 1024 * 1024) : (512 * 1024), true);
 #endif
 
-    // ³õÊ¼»¯ LVGL port
+    // ï¿½ï¿½Ê¼ï¿½ï¿½ LVGL port
     lvgl_port_cfg_t port_cfg = ESP_LVGL_PORT_INIT_CONFIG();
     port_cfg.task_priority = 1;
 #if CONFIG_SOC_CPU_CORES_NUM > 1
@@ -350,20 +350,25 @@ DualScreenDisplay::DualScreenDisplay(esp_lcd_panel_io_handle_t panel_io1, esp_lc
 #endif
     ESP_ERROR_CHECK(lvgl_port_init(&port_cfg));
 
-    // Ìí¼ÓÏÔÊ¾
+    // åˆ›å»ºæ˜¾ç¤º - å¯¹äºå°å±å¹•åŒå±åŒæ­¥ï¼Œä½¿ç”¨å…¨å±ç¼“å†²å’Œå…¨å±åˆ·æ–°é¿å…æ’•è£‚
+    // 128x128 å±å¹•ä½¿ç”¨å…¨å±ç¼“å†² (128*128=16384 åƒç´ )ï¼Œè¾ƒå¤§å±å¹•ä½¿ç”¨éƒ¨åˆ†ç¼“å†²
+    const uint32_t full_screen_size = static_cast<uint32_t>(width_ * height_);
+    const bool use_full_refresh = (width_ <= 128 && height_ <= 128);  // å°å±å¹•å¯ç”¨å…¨å±åˆ·æ–°
+    const uint32_t buf_size = use_full_refresh ? full_screen_size : static_cast<uint32_t>(width_ * 40);
+    
     const lvgl_port_display_cfg_t display_cfg = {
         .io_handle = panel_io_,
         .panel_handle = panel_,
         .control_handle = nullptr,
-        .buffer_size = static_cast<uint32_t>(width_ * 20),
-        .double_buffer = false,
+        .buffer_size = buf_size,
+        .double_buffer = use_full_refresh,  // å°å±å¹•å¯ç”¨åŒç¼“å†²
         .trans_size = 0,
         .hres = static_cast<uint32_t>(width_),
         .vres = static_cast<uint32_t>(height_),
         .monochrome = false,
         .rotation = {.swap_xy = swap_xy, .mirror_x = mirror_x, .mirror_y = mirror_y},
         .color_format = LV_COLOR_FORMAT_RGB565,
-        .flags = {.buff_dma = 1, .buff_spiram = 0, .sw_rotate = 0, .swap_bytes = 1, .full_refresh = 0, .direct_mode = 0},
+        .flags = {.buff_dma = 1, .buff_spiram = 0, .sw_rotate = 0, .swap_bytes = 1, .full_refresh = use_full_refresh ? 1u : 0u, .direct_mode = 0},
     };
     display_ = lvgl_port_add_disp(&display_cfg);
     if (!display_) {
@@ -371,7 +376,7 @@ DualScreenDisplay::DualScreenDisplay(esp_lcd_panel_io_handle_t panel_io1, esp_lc
         return;
     }
 
-    // ÉèÖÃË«ÆÁË¢ĞÂ
+    // ï¿½ï¿½ï¿½ï¿½Ë«ï¿½ï¿½Ë¢ï¿½ï¿½
     dual_screen_data_t *screen_data = new dual_screen_data_t;
     screen_data->panel1 = panel_;
     screen_data->panel2 = panel2_;
@@ -382,18 +387,18 @@ DualScreenDisplay::DualScreenDisplay(esp_lcd_panel_io_handle_t panel_io1, esp_lc
     }
 
     SetupUI();
-    // ´´½¨È«ÆÁÍ¼Æ¬ÏÔÊ¾
+    // ï¿½ï¿½ï¿½ï¿½È«ï¿½ï¿½Í¼Æ¬ï¿½ï¿½Ê¾
     DisplayLockGuard lock(this);
     auto screen = lv_screen_active();
     
-    // ÉèÖÃÆÁÄ»±³¾°Îª°×É«
+    // ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ä»ï¿½ï¿½ï¿½ï¿½Îªï¿½ï¿½É«
     lv_obj_set_style_bg_color(screen, lv_color_white(), 0);
     lv_obj_set_style_bg_opa(screen, LV_OPA_COVER, 0);
 
 }
 
 DualScreenDisplay::~DualScreenDisplay() {
-    // ÇåÀí user_data
+    // ï¿½ï¿½ï¿½ï¿½ user_data
     if (display_ != nullptr) {
         dual_screen_data_t *screen_data = (dual_screen_data_t *)lv_display_get_user_data(display_);
         if (screen_data != nullptr) {
@@ -401,7 +406,7 @@ DualScreenDisplay::~DualScreenDisplay() {
         }
     }
     
-    // ÇåÀíµÚ¶ş¸öÆÁÄ»
+    // ï¿½ï¿½ï¿½ï¿½ï¿½Ú¶ï¿½ï¿½ï¿½ï¿½ï¿½Ä»
     if (panel2_ != nullptr) {
         esp_lcd_panel_del(panel2_);
     }

@@ -8,8 +8,8 @@ set(SOURCES "audio/audio_codec.cc"
             "audio/codecs/es8388_audio_codec.cc"
             "audio/codecs/es8389_audio_codec.cc"
             "audio/codecs/dummy_audio_codec.cc"
-            # "audio/codecs/vb6824_audio_codec.cc" ÔÝÊ±×¢ÊÍ£ºÒôÆµÏà¹Ø
-            # "audio/codecs/vb6824_stub.c" ÔÝÊ±×¢ÊÍ£ºÒôÆµÏà¹Ø
+            # "audio/codecs/vb6824_audio_codec.cc" ï¿½ï¿½Ê±×¢ï¿½Í£ï¿½ï¿½ï¿½Æµï¿½ï¿½ï¿½
+            # "audio/codecs/vb6824_stub.c" ï¿½ï¿½Ê±×¢ï¿½Í£ï¿½ï¿½ï¿½Æµï¿½ï¿½ï¿½
             "audio/processors/audio_debugger.cc"
             "led/single_led.cc"
             "led/circular_strip.cc"
@@ -17,6 +17,7 @@ set(SOURCES "audio/audio_codec.cc"
             "display/display.cc"
             "display/lcd_display.cc"
             "display/oled_display.cc"
+            "display/dual_eye_display.cc"
             "display/lvgl_display/lvgl_display.cc"
             "display/emote_display.cc"
             "display/lvgl_display/emoji_collection.cc"

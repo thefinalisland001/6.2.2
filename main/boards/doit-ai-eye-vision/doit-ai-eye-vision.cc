@@ -1,37 +1,33 @@
 #include "dual_network_board.h"
-// TODO: ĞèÒªÊµÏÖ»òÒÆÖ² VbAduioCodec (vb6824_audio_codec)
-// ÔİÊ±Ê¹ÓÃ NoAudioCodec ×÷ÎªÌæ´ú
-#include "audio/codecs/no_audio_codec.h"
-#include "display/lcd_display.h"
+#include "audio/codecs/es8311_audio_codec.h"
+#include "display/dual_eye_display.h"
 #include "application.h"
 #include "button.h"
 #include "config.h"
-#include "boards/common/esp32_camera.h"
 #include "boards/common/touch_button.h"
+#include "boards/common/adc_battery_monitor.h"
 
 #include <esp_log.h>
 #include <esp_lcd_panel_vendor.h>
 #include <driver/spi_common.h>
+#include <driver/i2c_master.h>
 #include <esp_lcd_gc9a01.h>
 #include <font_emoji.h>
-#include <esp_video_init.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
 
 #define TAG "DoitAiEyeVision"
 
-// TODO: ĞèÒªÊÊÅä×ÖÌå
+// TODO: ï¿½ï¿½Òªï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
 // LV_FONT_DECLARE(font_puhui_20_4);
 // LV_FONT_DECLARE(font_awesome_20_4);
 
 class DoitAiEyeVisionBoard : public DualNetworkBoard {
 private:
+    i2c_master_bus_handle_t i2c_bus_ = nullptr;
     Button boot_button_;
-    // TODO: ĞèÒªÊµÏÖ VbAduioCodec£¬ÔİÊ±Ê¹ÓÃ NoAudioCodec
-    // VbAduioCodec audio_codec;
-    NoAudioCodecSimplex audio_codec_;
-    Display* display_;
-    Esp32Camera* camera_;
+    Display* display_ = nullptr;
+    AdcBatteryMonitor* battery_monitor_ = nullptr;
 
     std::unique_ptr<TouchButton> touch_button_;
 
@@ -41,7 +37,7 @@ private:
     esp_lcd_panel_io_handle_t lcd_io2 = NULL;
     esp_lcd_panel_handle_t lcd_panel2 = NULL;
 
-    // LCD »¥³âËø£¬ÓÃÓÚ±£»¤Ë«ÆÁ·ÃÎÊ
+    // LCD ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ú±ï¿½ï¿½ï¿½Ë«ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
     SemaphoreHandle_t lcd_mutex = NULL;
     void lcd_mutex_init(void) {
         if (lcd_mutex == NULL) {
@@ -53,6 +49,31 @@ private:
         }
     }
 
+    void InitializeI2c() {
+        // Initialize I2C bus for ES8311 audio codec
+        i2c_master_bus_config_t i2c_bus_cfg = {
+            .i2c_port = I2C_NUM_0,
+            .sda_io_num = AUDIO_CODEC_I2C_SDA_PIN,
+            .scl_io_num = AUDIO_CODEC_I2C_SCL_PIN,
+            .clk_source = I2C_CLK_SRC_DEFAULT,
+            .glitch_ignore_cnt = 7,
+            .intr_priority = 0,
+            .trans_queue_depth = 0,
+            .flags = {
+                .enable_internal_pullup = 1,
+            },
+        };
+        ESP_ERROR_CHECK(i2c_new_master_bus(&i2c_bus_cfg, &i2c_bus_));
+        ESP_LOGI(TAG, "I2C bus initialized for ES8311");
+    }
+
+    void InitializeBatteryMonitor() {
+        // Initialize battery ADC monitor (IO9 = ADC1_CHANNEL_8)
+        // Using 1:1 voltage divider (both resistors same value based on schematic with GS8331-TR op-amp buffer)
+        battery_monitor_ = new AdcBatteryMonitor(BATTERY_ADC_UNIT, BATTERY_ADC_CHANNEL, 100000, 100000, GPIO_NUM_NC);
+        ESP_LOGI(TAG, "Battery monitor initialized on GPIO%d", BATTERY_ADC_PIN);
+    }
+
     void InitializeButtons() {
         boot_button_.OnClick([this]() {
             ESP_LOGI(TAG, "Button boot_button_ pressed (OnClick)");
@@ -61,11 +82,6 @@ private:
         });
         boot_button_.OnMultipleClick([this]() {
             ESP_LOGI(TAG, "Button boot_button_ pressed (OnMultipleClick, 3 times)");
-            // TODO: ĞèÒªÊÊÅäÒôÆµ±à½âÂëÆ÷µÄ OTA Ä£Ê½¼ì²é
-            // if (audio_codec.InOtaMode(1) == true) {
-            //     ESP_LOGI(TAG, "OTA mode, do not enter chat");
-            //     return;
-            // }
             auto& wifi_board = static_cast<WifiBoard&>(GetCurrentBoard());
             wifi_board.EnterWifiConfigMode();
         }, 3);
@@ -77,24 +93,12 @@ private:
             ESP_LOGI(TAG, "Button boot_button_ pressed (OnLongPress)");
             auto& app = Application::GetInstance();
             app.OnLongPress();
-            
-            if (esp_timer_get_time() > 20 * 1000 * 1000) {
-                ESP_LOGI(TAG, "Long press, do not enter OTA mode %ld", (uint32_t)esp_timer_get_time());
-                return;
-            }
-            // TODO: ĞèÒªÊÊÅäÒôÆµ±à½âÂëÆ÷µÄ OTA Æô¶¯
-            // int ret = audio_codec.OtaStart(0); 
-            // if(ret == VbAduioCodec::OTA_ERR_NOT_SUPPORT){
-            //     ESP_LOGW(TAG, "Please enable VB6824_OTA_SUPPORT");
-            // }
         });
         
-        if (BOOT_BUTTON_GPIO == GPIO_NUM_NC) {
-            ESP_LOGI(TAG, "Physical button not available. Touch button events will be logged when triggered.");
-        }
+        ESP_LOGI(TAG, "Button initialized on GPIO%d", BOOT_BUTTON_GPIO);
     }
 
-    // GC9A01-SPI1³õÊ¼»¯-ÓÃÓÚÏÔÊ¾Ğ¡ÖÇ
+    // GC9A01-SPI1ï¿½ï¿½Ê¼ï¿½ï¿½-ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê¾Ğ¡ï¿½ï¿½
     void InitializeSpiEye1() {
         const spi_bus_config_t buscfg = {       
             .mosi_io_num = GC9A01_SPI1_LCD_GPIO_MOSI,
@@ -107,7 +111,7 @@ private:
         ESP_ERROR_CHECK(spi_bus_initialize(GC9A01_LCD_SPI1_NUM, &buscfg, SPI_DMA_CH_AUTO));
     }
 
-    // GC9A01-SPI1³õÊ¼»¯-ÓÃÓÚÏÔÊ¾Ğ¡ÖÇ
+    // GC9A01-SPI1ï¿½ï¿½Ê¼ï¿½ï¿½-ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê¾Ğ¡ï¿½ï¿½
     void InitializeGc9a01DisplayEye1() {
         ESP_LOGI(TAG, "Init GC9A01 display1");
 
@@ -134,12 +138,13 @@ private:
         
         esp_lcd_panel_reset(lcd_panel1);
         esp_lcd_panel_init(lcd_panel1);
-        esp_lcd_panel_set_gap(lcd_panel1, 0, -10);
+        // 0.99å¯¸ 128x128 å±å¹•ä¸éœ€è¦åç§»ï¼ˆç¡¬ä»¶å·²å±…ä¸­ï¼‰
+        esp_lcd_panel_set_gap(lcd_panel1, 0, 0);
         esp_lcd_panel_invert_color(lcd_panel1, true);
         esp_lcd_panel_disp_on_off(lcd_panel1, true);
     }
 
-    // GC9A01-SPI2³õÊ¼»¯-ÓÃÓÚÏÔÊ¾Ä§ÑÛ
+    // GC9A01-SPI2ï¿½ï¿½Ê¼ï¿½ï¿½-ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê¾Ä§ï¿½ï¿½
     void InitializeSpiEye2() {
         const spi_bus_config_t buscfg = {       
             .mosi_io_num = GC9A01_SPI2_LCD_GPIO_MOSI,
@@ -152,7 +157,7 @@ private:
         ESP_ERROR_CHECK(spi_bus_initialize(GC9A01_LCD_SPI2_NUM, &buscfg, SPI_DMA_CH_AUTO));
     }
 
-    // GC9A01-SPI2³õÊ¼»¯-ÓÃÓÚÏÔÊ¾Ä§ÑÛ
+    // GC9A01-SPI2ï¿½ï¿½Ê¼ï¿½ï¿½-ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Ê¾Ä§ï¿½ï¿½
     void InitializeGc9a01DisplayEye2() {
         ESP_LOGI(TAG, "Init GC9A01 display2");
 
@@ -178,20 +183,21 @@ private:
         esp_lcd_new_panel_gc9a01(lcd_io2, &panel_config, &lcd_panel2);
         esp_lcd_panel_reset(lcd_panel2);
         esp_lcd_panel_init(lcd_panel2);
-        esp_lcd_panel_set_gap(lcd_panel2, 0, -10);
+        // 0.99å¯¸ 128x128 å±å¹•ä¸éœ€è¦åç§»ï¼ˆç¡¬ä»¶å·²å±…ä¸­ï¼‰
+        esp_lcd_panel_set_gap(lcd_panel2, 0, 0);
         esp_lcd_panel_invert_color(lcd_panel2, true);
         esp_lcd_panel_disp_on_off(lcd_panel2, true);
     }
 
-    //³õÊ¼»¯Ë«ÆÁ
+    // åˆå§‹åŒ–åŒå±
     void InitializeDualScreenEye(){
         InitializeSpiEye1();
         InitializeSpiEye2();
         InitializeGc9a01DisplayEye1();
         InitializeGc9a01DisplayEye2();
 
-        // ´´½¨Ë«ÆÁÏÔÊ¾¶ÔÏó
-        display_ = new DualScreenDisplay(
+        // åˆ›å»ºåŒçœ¼ GIF æ˜¾ç¤ºå¯¹è±¡ï¼ˆè‡ªåŠ¨åˆå§‹åŒ– GIF è¡¨æƒ…å’Œå…¨å±æ˜¾ç¤ºï¼‰
+        display_ = new DualEyeDisplay(
             lcd_io1, lcd_panel1,
             lcd_io2, lcd_panel2,
             DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
@@ -205,7 +211,7 @@ private:
             ESP_LOGI(TAG, "Creating TouchButton instance");
             touch_button_ = std::make_unique<TouchButton>();
             ESP_LOGI(TAG, "TouchButton created, starting monitor task");
-            // Æô¶¯´¥Ãş°åÊı¾İ¼à²â
+            // ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½İ¼ï¿½ï¿½
             // TouchButton::StartTouchPadMonitor(1000);
             ESP_LOGI(TAG, "Monitor task start requested");
         } else {
@@ -213,81 +219,36 @@ private:
         }
     }
 
-    void InitializeCamera() {
-        // TODO: Ä¿±êÏîÄ¿µÄ Esp32Camera Ê¹ÓÃ²»Í¬µÄ½Ó¿Ú (esp_video_init_config_t)
-        // ĞèÒªÊÊÅäÏà»úÅäÖÃ
-        static esp_cam_ctlr_dvp_pin_config_t dvp_pin_config = {
-            .data_width = CAM_CTLR_DATA_WIDTH_8,
-            .data_io = {
-                [0] = CAMERA_PIN_D0,
-                [1] = CAMERA_PIN_D1,
-                [2] = CAMERA_PIN_D2,
-                [3] = CAMERA_PIN_D3,
-                [4] = CAMERA_PIN_D4,
-                [5] = CAMERA_PIN_D5,
-                [6] = CAMERA_PIN_D6,
-                [7] = CAMERA_PIN_D7,
-            },
-            .vsync_io = CAMERA_PIN_VSYNC,
-            .de_io = CAMERA_PIN_HREF,
-            .pclk_io = CAMERA_PIN_PCLK,
-            .xclk_io = CAMERA_PIN_XCLK,
-        };
-
-        esp_video_init_sccb_config_t sccb_config = {
-            .init_sccb = true,
-            .i2c_config = {
-                .port = 1,
-                .scl_pin = CAMERA_PIN_SIOC,
-                .sda_pin = CAMERA_PIN_SIOD,
-            },
-            .freq = 100000,
-        };
-
-        esp_video_init_dvp_config_t dvp_config = {
-            .sccb_config = sccb_config,
-            .reset_pin = CAMERA_PIN_RESET == -1 ? GPIO_NUM_NC : (gpio_num_t)CAMERA_PIN_RESET,
-            .pwdn_pin = CAMERA_PIN_PWDN == -1 ? GPIO_NUM_NC : (gpio_num_t)CAMERA_PIN_PWDN,
-            .dvp_pin = dvp_pin_config,
-            .xclk_freq = XCLK_FREQ_HZ,
-        };
-
-        esp_video_init_config_t video_config = {
-            .dvp = &dvp_config,
-        };
-
-        camera_ = new Esp32Camera(video_config);
-    }
-
 public:
-    DoitAiEyeVisionBoard() : DualNetworkBoard(ML307_TX_PIN, ML307_RX_PIN),
-        boot_button_(BOOT_BUTTON_GPIO),
-        audio_codec_(24000, 24000, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC, GPIO_NUM_NC) {
+    DoitAiEyeVisionBoard() : DualNetworkBoard(ML307_TX_PIN, ML307_RX_PIN, GPIO_NUM_NC, 0),  // é»˜è®¤ä½¿ç”¨ WiFi æ¨¡å¼ (0=WiFi, 1=4G)
+        boot_button_(BOOT_BUTTON_GPIO) {
 
+        // Initialize I2C bus first (required for ES8311)
+        InitializeI2c();
         InitializeButtons();
-        // TODO: ĞèÒªÊÊÅäÎïÁªÍø³õÊ¼»¯
-        // InitializeIot();
+        InitializeBatteryMonitor();
         lcd_mutex_init();
         InitializeDualScreenEye();
         InitializeTouchButton();
-        ESP_LOGI(TAG, "Touch button initialization completed");
-        InitializeCamera();
-
-        // TODO: ĞèÒªÊÊÅäÒôÆµ±à½âÂëÆ÷µÄ»½ĞÑ´Ê»Øµ÷
-        // audio_codec.OnWakeUp([this](const std::string& command) {
-        //     if (command == std::string(vb6824_get_wakeup_word())){
-        //         if(Application::GetInstance().GetDeviceState() != kDeviceStateListening){
-        //             Application::GetInstance().WakeWordInvoke("ÄãºÃĞ¡ÖÇ");
-        //         }
-        //     }else if (command == "¿ªÊ¼ÅäÍø"){
-        //         auto& wifi_board = static_cast<WifiBoard&>(GetCurrentBoard());
-        //         wifi_board.ResetWifiConfiguration();
-        //     }
-        // });
+        ESP_LOGI(TAG, "Board initialization completed");
     }
 
     virtual AudioCodec* GetAudioCodec() override {
-        return &audio_codec_;
+        static Es8311AudioCodec audio_codec(
+            i2c_bus_, 
+            I2C_NUM_0, 
+            AUDIO_INPUT_SAMPLE_RATE, 
+            AUDIO_OUTPUT_SAMPLE_RATE,
+            AUDIO_I2S_GPIO_MCLK, 
+            AUDIO_I2S_GPIO_BCLK, 
+            AUDIO_I2S_GPIO_WS, 
+            AUDIO_I2S_GPIO_DOUT, 
+            AUDIO_I2S_GPIO_DIN,
+            AUDIO_CODEC_PA_PIN, 
+            AUDIO_CODEC_ES8311_ADDR, 
+            true,   // use_mclk = true
+            false); // pa_inverted = false (NS4150B é«˜ç”µå¹³æœ‰æ•ˆ)
+        return &audio_codec;
     }
 
     virtual Display* GetDisplay() override {
@@ -300,10 +261,6 @@ public:
             return &backlight;
         }
         return nullptr;
-    }
-
-    virtual Camera* GetCamera() override {
-        return camera_;
     }
 };
 
