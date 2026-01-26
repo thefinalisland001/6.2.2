@@ -9,18 +9,19 @@
 
 #include <esp_log.h>
 #include <esp_lcd_panel_vendor.h>
+#include <driver/gpio.h>
 #include <driver/spi_common.h>
 #include <driver/i2c_master.h>
 #include <esp_lcd_gc9a01.h>
 #include <font_emoji.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
+#include <esp_adc/adc_oneshot.h>
+#include <esp_adc/adc_cali.h>
+#include <esp_adc/adc_cali_scheme.h>
 
 #define TAG "DoitAiEyeVision"
 
-// TODO: ��Ҫ��������
-// LV_FONT_DECLARE(font_puhui_20_4);
-// LV_FONT_DECLARE(font_awesome_20_4);
 
 class DoitAiEyeVisionBoard : public DualNetworkBoard {
 private:
@@ -67,11 +68,141 @@ private:
         ESP_LOGI(TAG, "I2C bus initialized for ES8311");
     }
 
+    // 独立的 ADC 调试函数 - 直接读取 GPIO9 原始 ADC 数据
+    void DebugBatteryAdc() {
+        ESP_LOGI(TAG, "========== GPIO9 ADC 原始数据调试 ==========");
+        
+        // 创建独立的 ADC 句柄进行调试
+        adc_oneshot_unit_handle_t adc_handle;
+        adc_oneshot_unit_init_cfg_t init_cfg = {
+            .unit_id = BATTERY_ADC_UNIT,
+        };
+        esp_err_t err = adc_oneshot_new_unit(&init_cfg, &adc_handle);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "ADC 初始化失败: %s", esp_err_to_name(err));
+            return;
+        }
+        
+        // 配置 ADC 通道
+        adc_oneshot_chan_cfg_t chan_cfg = {
+            .atten = ADC_ATTEN_DB_12,  // 12dB 衰减，支持 0-3.3V
+            .bitwidth = ADC_BITWIDTH_DEFAULT,
+        };
+        err = adc_oneshot_config_channel(adc_handle, BATTERY_ADC_CHANNEL, &chan_cfg);
+        if (err != ESP_OK) {
+            ESP_LOGE(TAG, "ADC 通道配置失败: %s", esp_err_to_name(err));
+            adc_oneshot_del_unit(adc_handle);
+            return;
+        }
+        
+        // 创建 ADC 校准句柄
+        adc_cali_handle_t cali_handle = NULL;
+#if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
+        adc_cali_curve_fitting_config_t cali_cfg = {
+            .unit_id = BATTERY_ADC_UNIT,
+            .chan = BATTERY_ADC_CHANNEL,
+            .atten = ADC_ATTEN_DB_12,
+            .bitwidth = ADC_BITWIDTH_DEFAULT,
+        };
+        err = adc_cali_create_scheme_curve_fitting(&cali_cfg, &cali_handle);
+#elif ADC_CALI_SCHEME_LINE_FITTING_SUPPORTED
+        adc_cali_line_fitting_config_t cali_cfg = {
+            .unit_id = BATTERY_ADC_UNIT,
+            .atten = ADC_ATTEN_DB_12,
+            .bitwidth = ADC_BITWIDTH_DEFAULT,
+        };
+        err = adc_cali_create_scheme_line_fitting(&cali_cfg, &cali_handle);
+#endif
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "ADC 校准创建失败: %s (将使用未校准值)", esp_err_to_name(err));
+        }
+        
+        // 多次采样并打印
+        ESP_LOGI(TAG, "GPIO9 (ADC1_CH%d) 采样 5 次:", BATTERY_ADC_CHANNEL);
+        ESP_LOGI(TAG, "-------------------------------------------");
+        
+        int total_raw = 0;
+        int total_mv = 0;
+        for (int i = 0; i < 5; i++) {
+            int adc_raw = 0;
+            err = adc_oneshot_read(adc_handle, BATTERY_ADC_CHANNEL, &adc_raw);
+            if (err != ESP_OK) {
+                ESP_LOGE(TAG, "第 %d 次 ADC 读取失败: %s", i + 1, esp_err_to_name(err));
+                continue;
+            }
+            
+            int voltage_mv = 0;
+            if (cali_handle) {
+                adc_cali_raw_to_voltage(cali_handle, adc_raw, &voltage_mv);
+            }
+            
+            // 计算实际电池电压 (使用 1:1 分压比 = 0.5)
+            float battery_voltage = (float)voltage_mv / 1000.0f / 0.5f;
+            
+            ESP_LOGI(TAG, "第 %d 次: 原始值=%d, 采样电压=%dmV, 电池电压=%.3fV", 
+                     i + 1, adc_raw, voltage_mv, battery_voltage);
+            
+            total_raw += adc_raw;
+            total_mv += voltage_mv;
+            vTaskDelay(pdMS_TO_TICKS(100));  // 间隔 100ms
+        }
+        
+        // 打印平均值
+        float avg_raw = total_raw / 5.0f;
+        float avg_mv = total_mv / 5.0f;
+        float avg_battery_v = avg_mv / 1000.0f / 0.5f;
+        
+        ESP_LOGI(TAG, "-------------------------------------------");
+        ESP_LOGI(TAG, "平均值: 原始值=%.1f, 采样电压=%.1fmV, 电池电压=%.3fV", 
+                 avg_raw, avg_mv, avg_battery_v);
+        
+        // 判断读取是否正常的参考标准
+        ESP_LOGI(TAG, "-------------------------------------------");
+        if (avg_raw < 100) {
+            ESP_LOGW(TAG, "⚠️ 原始值过低，可能 GPIO9 未连接或接地");
+        } else if (avg_raw > 4000) {
+            ESP_LOGW(TAG, "⚠️ 原始值过高，可能 GPIO9 接到 3.3V 或 ADC 饱和");
+        } else {
+            ESP_LOGI(TAG, "✓ ADC 读取看起来正常");
+        }
+        
+        if (avg_battery_v < 2.5f) {
+            ESP_LOGW(TAG, "⚠️ 计算电池电压过低 (%.2fV < 2.5V)，检查分压电路", avg_battery_v);
+        } else if (avg_battery_v > 4.5f) {
+            ESP_LOGW(TAG, "⚠️ 计算电池电压过高 (%.2fV > 4.5V)，检查分压比是否正确", avg_battery_v);
+        } else if (avg_battery_v >= 3.0f && avg_battery_v <= 4.2f) {
+            ESP_LOGI(TAG, "✓ 电池电压在正常锂电池范围内 (3.0V - 4.2V)");
+        }
+        
+        ESP_LOGI(TAG, "==============================================");
+        
+        // 清理资源
+        if (cali_handle) {
+#if ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED
+            adc_cali_delete_scheme_curve_fitting(cali_handle);
+#elif ADC_CALI_SCHEME_LINE_FITTING_SUPPORTED
+            adc_cali_delete_scheme_line_fitting(cali_handle);
+#endif
+        }
+        adc_oneshot_del_unit(adc_handle);
+    }
+
     void InitializeBatteryMonitor() {
+        // 先执行独立的 ADC 调试
+        DebugBatteryAdc();
+        
         // Initialize battery ADC monitor (IO9 = ADC1_CHANNEL_8)
         // Using 1:1 voltage divider (both resistors same value based on schematic with GS8331-TR op-amp buffer)
         battery_monitor_ = new AdcBatteryMonitor(BATTERY_ADC_UNIT, BATTERY_ADC_CHANNEL, 100000, 100000, GPIO_NUM_NC);
         ESP_LOGI(TAG, "Battery monitor initialized on GPIO%d", BATTERY_ADC_PIN);
+        
+        // 调试：测试 GPIO9 电量读取功能
+        uint8_t battery_level = battery_monitor_->GetBatteryLevel();
+        bool is_charging = battery_monitor_->IsCharging();
+        ESP_LOGI(TAG, "========== AdcBatteryMonitor 读取结果 ==========");
+        ESP_LOGI(TAG, "电池电量: %d%%", battery_level);
+        ESP_LOGI(TAG, "充电状态: %s", is_charging ? "正在充电" : "未充电/放电中");
+        ESP_LOGI(TAG, "=================================================");
     }
 
     void InitializeButtons() {
@@ -223,12 +354,22 @@ public:
     DoitAiEyeVisionBoard() : DualNetworkBoard(ML307_TX_PIN, ML307_RX_PIN, GPIO_NUM_NC, 0),  // 默认使用 WiFi 模式 (0=WiFi, 1=4G)
         boot_button_(BOOT_BUTTON_GPIO) {
 
+        // 修复 IO6/IO7 上电默认 JTAG 功能导致的 I2S 信号冲突
+        gpio_reset_pin(AUDIO_I2S_GPIO_DOUT);
+        gpio_reset_pin(AUDIO_I2S_GPIO_WS);
+
         // Initialize I2C bus first (required for ES8311)
         InitializeI2c();
         InitializeButtons();
         InitializeBatteryMonitor();
         lcd_mutex_init();
         InitializeDualScreenEye();
+        // ESP_LOGW(TAG, "Dual screen initialization disabled due to pin conflict with Audio");
+        
+        if (display_ == nullptr) {
+            display_ = new NoDisplay();
+        }
+
         InitializeTouchButton();
         ESP_LOGI(TAG, "Board initialization completed");
     }

@@ -20,11 +20,11 @@
 #define AUDIO_CODEC_ES8311_ADDR  ES8311_CODEC_DEFAULT_ADDR
 
 // I2S pins for ES8311
-#define AUDIO_I2S_GPIO_MCLK     GPIO_NUM_6      // I2S_MCLK
-#define AUDIO_I2S_GPIO_BCLK     GPIO_NUM_7      // I2S_SCLK (Serial Clock)
-#define AUDIO_I2S_GPIO_WS       GPIO_NUM_16     // I2S_LRCK (Left/Right Clock)
-#define AUDIO_I2S_GPIO_DOUT     GPIO_NUM_17     // I2S_ASDOUT (Speaker Data Out)
-#define AUDIO_I2S_GPIO_DIN      GPIO_NUM_15     // I2S_DSDIN (Mic Data In)
+#define AUDIO_I2S_GPIO_MCLK     GPIO_NUM_17     // I2S_MCLK
+#define AUDIO_I2S_GPIO_BCLK     GPIO_NUM_16     // I2S_SCLK (Serial Clock)
+#define AUDIO_I2S_GPIO_WS       GPIO_NUM_7      // I2S_LRCK (Left/Right Clock)
+#define AUDIO_I2S_GPIO_DOUT     GPIO_NUM_6     // I2S_ASDOUT (Speaker Data Out)
+#define AUDIO_I2S_GPIO_DIN      GPIO_NUM_15      // I2S_DSDIN (Mic Data In)
 
 // PA (Power Amplifier) control pin
 #define AUDIO_CODEC_PA_PIN      GPIO_NUM_18
@@ -49,6 +49,7 @@
 #define GC9A01_LCD_DRAW_BUFF_DOUBLE (1)
 #define GC9A01_LCD_DRAW_BUFF_HEIGHT (128)
 #define GC9A01_LCD_BL_ON_LEVEL     (1)
+
 /* LCD-SPI2 pins */
 #define GC9A01_SPI2_LCD_GPIO_SCLK       (GPIO_NUM_38)
 #define GC9A01_SPI2_LCD_GPIO_MOSI       (GPIO_NUM_39)
@@ -66,6 +67,7 @@
 #define GC9A01_SPI1_LCD_GPIO_CS         (GPIO_NUM_NC)
 #define GC9A01_SPI1_LCD_GPIO_BL         (GPIO_NUM_NC)
 #define GC9A01_SPI1_LCD_GPIO_MISO       (GPIO_NUM_NC)
+
 
 // 分辨率 (0.99寸 128x128 圆形LCD)
 #define DISPLAY_WIDTH   128

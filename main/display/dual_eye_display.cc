@@ -114,6 +114,10 @@ void DualEyeDisplay::InitializeEyeEmojis() {
     gif_emoji_collection->AddEmoji("thinking", new LvglRawImage((void*)buxue.data, buxue.data_size));
     gif_emoji_collection->AddEmoji("confused", new LvglRawImage((void*)buxue.data, buxue.data_size));
     gif_emoji_collection->AddEmoji("embarrassed", new LvglRawImage((void*)buxue.data, buxue.data_size));
+
+    // 默认/启动图标映射 -> staticstate
+    gif_emoji_collection->AddEmoji("microchip_ai", new LvglRawImage((void*)staticstate.data, staticstate.data_size));
+    ESP_LOGI(TAG, "Added emoji: microchip_ai");
     
     // 将 GIF 表情集合添加到主题中
     auto& theme_manager = LvglThemeManager::GetInstance();

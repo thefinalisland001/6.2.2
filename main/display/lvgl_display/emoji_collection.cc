@@ -17,6 +17,10 @@ const LvglImage* EmojiCollection::GetEmojiImage(const char* name) {
     }
 
     ESP_LOGW(TAG, "Emoji not found: %s", name);
+    ESP_LOGW(TAG, "Available emojis: %zu", emoji_collection_.size());
+    for (const auto& pair : emoji_collection_) {
+        ESP_LOGW(TAG, " - %s", pair.first.c_str());
+    }
     return nullptr;
 }
 
