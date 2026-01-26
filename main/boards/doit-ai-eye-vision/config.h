@@ -1,4 +1,4 @@
-#ifndef _BOARD_CONFIG_H_
+﻿#ifndef _BOARD_CONFIG_H_
 #define _BOARD_CONFIG_H_
 
 #include <driver/gpio.h>
@@ -72,21 +72,20 @@
 // 分辨率 (0.99寸 128x128 圆形LCD)
 #define DISPLAY_WIDTH   128
 #define DISPLAY_HEIGHT  128
-//������ύ��
+// 显示翻转
 #define DISPLAY_MIRROR_X false
 #define DISPLAY_MIRROR_Y false
 #define DISPLAY_SWAP_XY false
-//Ĭ�ϲ�������ɫ��ת��
+// 默认颜色倒转
 #define DISPLAY_INVERT_COLOR    true
-//RGB˳�� - ע�⣺��Ŀ����Ŀ�У����ֵ������ʱ���ã��������ﶨ��
+// RGB顺序 - 注意：在目前的板子中，该值需要根据实际显示效果进行调试
 // #define DISPLAY_RGB_ORDER  LCD_RGB_ENDIAN_BGR
-//ƫ����
+// 偏移量
 #define DISPLAY_OFFSET_X  0
 #define DISPLAY_OFFSET_Y  0
-//�������ȡ��
+// 背光亮度控制
 #define DISPLAY_BACKLIGHT_OUTPUT_INVERT true
 #define DISPLAY_BACKLIGHT_PIN GPIO_NUM_NC
 #define DISPLAY_SPI_SCLK_HZ     (40 * 1000 * 1000)
 
 #endif // _BOARD_CONFIG_H_
-
