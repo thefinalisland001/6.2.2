@@ -703,7 +703,7 @@ void Application::HandleToggleChatEvent() {
     }
 
     if (state == kDeviceStateIdle) {
-        // ¶Ì°´£ºÁÁµÆ1£¨100%ÁÁ¶È£©
+        // ï¿½Ì°ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½1ï¿½ï¿½100%ï¿½ï¿½ï¿½È£ï¿½
         TurnOnLed(100);
         
         if (!protocol_->IsAudioChannelOpened()) {
@@ -769,7 +769,7 @@ void Application::HandleStopListeningEvent() {
 }
 
 void Application::HandleLongPressEvent() {
-    // ³¤°´£ºÁÁµÆ2£¨50%ÁÁ¶È£©
+    // ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½2ï¿½ï¿½50%ï¿½ï¿½ï¿½È£ï¿½
     TurnOnLed(50);
 }
 
@@ -1080,13 +1080,13 @@ void Application::TurnOnLed(uint8_t brightness) {
         auto& board = Board::GetInstance();
         auto led = board.GetLed();
         
-        // ¿ØÖÆLED£¨Ö§³ÖGpioLedºÍSingleLed£©
+        // ï¿½ï¿½ï¿½ï¿½LEDï¿½ï¿½Ö§ï¿½ï¿½GpioLedï¿½ï¿½SingleLedï¿½ï¿½
         if (auto* gpio_led = dynamic_cast<GpioLed*>(led)) {
             gpio_led->SetBrightness(brightness);
             gpio_led->TurnOn();
             ESP_LOGI(TAG, "LED turned on with brightness %d", brightness);
         } else if (auto* single_led = dynamic_cast<SingleLed*>(led)) {
-            // ½«ÁÁ¶ÈÖµ£¨0-100£©×ª»»ÎªRGBÖµ£¨0-255£©
+            // ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Öµï¿½ï¿½0-100ï¿½ï¿½×ªï¿½ï¿½ÎªRGBÖµï¿½ï¿½0-255ï¿½ï¿½
             uint8_t rgb_value = (brightness * 255) / 100;
             single_led->SetColor(rgb_value, rgb_value, rgb_value);
             single_led->TurnOn();
@@ -1095,3 +1095,4 @@ void Application::TurnOnLed(uint8_t brightness) {
     });
 }
 
+//è¿™ä¸ªæ˜¯ä¸€ä¸ªæ³¨é‡Š
