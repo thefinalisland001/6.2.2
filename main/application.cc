@@ -315,6 +315,11 @@ void Application::HandleNetworkConnectedEvent() {
     // 播放网络已连接提示音
     PlaySound(Lang::Sounds::OGG_NETWORK_CONNECTED);
 
+    // 如果是从配网模式连接成功，播放山越科技介绍
+    if (state == kDeviceStateWifiConfiguring) {
+        PlaySound(Lang::Sounds::OGG_SHANYO_INTRO);
+    }
+
     if (state == kDeviceStateStarting || state == kDeviceStateWifiConfiguring) {
         // Network is ready, start activation
         SetDeviceState(kDeviceStateActivating);
