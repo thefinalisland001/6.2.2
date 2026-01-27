@@ -33,6 +33,17 @@
 #define MAIN_EVENT_STATE_CHANGED        (1 << 12)
 #define MAIN_EVENT_LONG_PRESS           (1 << 13)
 
+// 触摸片相关事件位
+#define MAIN_EVENT_EMOTION_RESTORE      (1 << 14)  // 表情恢复事件位
+#define MAIN_EVENT_EMOTION_SAD          (1 << 15)  // 难过表情事件位
+#define MAIN_EVENT_TOUCH_TIMEOUT        (1 << 16)  // 连续触摸超时事件位
+#define MAIN_EVENT_TOUCH_DETECTED       (1 << 17)  // 触摸事件位
+#define MAIN_EVENT_BUTTON_PRESSED       (1 << 18)  // 按键按下事件位
+
+// IO46 按键相关事件位
+#define MAIN_EVENT_BTN_CLICK            (1 << 19)  // 按键单击事件位（打断/开始聆听）
+#define MAIN_EVENT_BTN_LONG_PRESS       (1 << 20)  // 按键长按事件位（进入配网/切换网络）
+
 
 enum AecMode {
     kAecOff,
@@ -133,6 +144,65 @@ public:
      */
     void ResetProtocol();
 
+    // 触摸片相关接口
+    /**
+     * 触发表情恢复事件（线程安全）
+     */
+    void TriggerEmotionRestore();
+    
+    /**
+     * 触发难过表情事件（线程安全）
+     */
+    void TriggerEmotionSad();
+    
+    /**
+     * 触发连续触摸超时事件（线程安全）
+     */
+    void TriggerTouchTimeout();
+    
+    /**
+     * 触发触摸检测事件（线程安全）
+     */
+    void TriggerTouchDetected();
+    
+    /**
+     * 触发按键按下事件（线程安全）
+     */
+    void TriggerButtonPressed();
+    
+    /**
+     * 设置搞怪表情和播放音频
+     */
+    void SetFunnyEmotion();
+    
+    /**
+     * 设置开心表情和播放音频
+     */
+    void SetHappyEmotion();
+    
+    /**
+     * 恢复默认表情
+     */
+    void RestoreDefaultEmotion();
+    
+    /**
+     * 设置难过表情和播放音频
+     */
+    void SetSadEmotion();
+
+    // IO46 按键相关接口
+    /**
+     * 触发按键单击事件（线程安全）
+     * 用于打断或开始聆听
+     */
+    void TriggerButtonClick();
+    
+    /**
+     * 触发按键长按事件（线程安全）
+     * 用于进入配网模式或切换网络类型
+     */
+    void TriggerButtonLongPress();
+
 private:
     Application();
     ~Application();
@@ -167,6 +237,17 @@ private:
     void HandleNetworkDisconnectedEvent();
     void HandleActivationDoneEvent();
     void HandleWakeWordDetectedEvent();
+    
+    // 触摸片相关事件处理
+    void HandleEmotionRestoreEvent();
+    void HandleEmotionSadEvent();
+    void HandleTouchTimeoutEvent();
+    void HandleTouchDetectedEvent();
+    void HandleButtonPressedEvent();
+    
+    // IO46 按键相关事件处理
+    void HandleButtonClickEvent();      // 单击：打断或开始聆听
+    void HandleButtonLongPressEvent();  // 长按：进入配网或切换网络
 
     // Activation task (runs in background)
     void ActivationTask();

@@ -5,12 +5,10 @@
 #include <driver/touch_pad.h>
 #include <driver/touch_sensor.h>
 #include "application.h"
-#include "wifi_board.h"
-#include "dual_network_board.h"
 #include "board.h"
 
 static const char *TAG = "TouchButton";
-#define TOUCH_BUTTON_NUM     2 // ������ť������
+#define TOUCH_BUTTON_NUM     2 // 触摸按钮的数量
 
 #define TP4_NUM_4 TOUCH_PAD_NUM14
 #define TP3_NUM_5 TOUCH_PAD_NUM13
@@ -18,6 +16,12 @@ static const char *TAG = "TouchButton";
 #define TP1_NUM_7 TOUCH_PAD_NUM11
 
 static touch_button_handle_t button_handle[TOUCH_BUTTON_NUM];
+
+// 静态成员变量初始化
+esp_timer_handle_t TouchButton::tim1_handle_ = nullptr;
+esp_timer_handle_t TouchButton::tim2_handle_ = nullptr;
+esp_timer_handle_t TouchButton::tim3_handle_ = nullptr;
+bool TouchButton::multiple_touch_flag_ = false;
 
 /* Touch buttons channel array */
 static const touch_pad_t channel_array[TOUCH_BUTTON_NUM] = {
@@ -35,9 +39,13 @@ static const float channel_sens_array[TOUCH_BUTTON_NUM] = {
     // 0.1F,
 };
 
-// �ص������ķ�ʽע�ᰴ���¼�
+// 回调函数的方式注册按键事件
 TouchButton::TouchButton() {
     ESP_LOGI(TAG, "TouchButton constructor started");
+    
+    // 初始化定时器
+    InitializeTimers();
+    
     /* Initialize Touch Element library */
     touch_elem_global_config_t global_config = TOUCH_ELEM_GLOBAL_DEFAULT_CONFIG();
     ESP_ERROR_CHECK(touch_element_install(&global_config));
@@ -73,14 +81,212 @@ TouchButton::TouchButton() {
     ESP_LOGI(TAG, "TouchButton constructor completed");
 }
 
+TouchButton::~TouchButton() {
+    // 停止并删除定时器
+    if (tim1_handle_) {
+        esp_timer_stop(tim1_handle_);
+        esp_timer_delete(tim1_handle_);
+        tim1_handle_ = nullptr;
+    }
+    if (tim2_handle_) {
+        esp_timer_stop(tim2_handle_);
+        esp_timer_delete(tim2_handle_);
+        tim2_handle_ = nullptr;
+    }
+    if (tim3_handle_) {
+        esp_timer_stop(tim3_handle_);
+        esp_timer_delete(tim3_handle_);
+        tim3_handle_ = nullptr;
+    }
+}
+
+// 初始化定时器
+void TouchButton::InitializeTimers() {
+    ESP_LOGI(TAG, "Initializing touch timers");
+    
+    // Tim1 - 表情持续时间定时器 (5秒)
+    esp_timer_create_args_t tim1_args = {
+        .callback = Tim1Callback,
+        .arg = nullptr,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "touch_tim1",
+        .skip_unhandled_events = true
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&tim1_args, &tim1_handle_));
+    
+    // Tim2 - 表情结束后等待定时器 (30秒)
+    esp_timer_create_args_t tim2_args = {
+        .callback = Tim2Callback,
+        .arg = nullptr,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "touch_tim2",
+        .skip_unhandled_events = true
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&tim2_args, &tim2_handle_));
+    
+    // Tim3 - 两次触摸间隔定时器 (500ms)
+    esp_timer_create_args_t tim3_args = {
+        .callback = Tim3Callback,
+        .arg = nullptr,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "touch_tim3",
+        .skip_unhandled_events = true
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&tim3_args, &tim3_handle_));
+    
+    ESP_LOGI(TAG, "Touch timers initialized");
+}
+
+// Tim1 回调函数 - 表情恢复，启动 Tim2
+void TouchButton::Tim1Callback(void* arg) {
+    ESP_LOGI(TAG, "Tim1 callback: Expression duration timeout (5s), triggering emotion restore");
+    
+    // 触发表情恢复事件位
+    auto& app = Application::GetInstance();
+    app.TriggerEmotionRestore();
+    
+    // 启动 Tim2
+    ResetAndStartTim2();
+}
+
+// Tim2 回调函数 - 难过表情，重置Tim1并启用
+void TouchButton::Tim2Callback(void* arg) {
+    ESP_LOGI(TAG, "Tim2 callback: Idle timeout (30s), triggering sad emotion");
+    
+    // 触发难过表情事件位
+    auto& app = Application::GetInstance();
+    app.TriggerEmotionSad();
+    
+    // 重置Tim1并启用（准备下次触摸后的计时）
+    ResetAndStartTim1();
+}
+
+// Tim3 回调函数 - 连续触摸超时，重置 multiple 标志位
+void TouchButton::Tim3Callback(void* arg) {
+    ESP_LOGI(TAG, "Tim3 callback: Multiple touch timeout (500ms), resetting multiple flag");
+    
+    // 触发连续触摸超时事件位
+    auto& app = Application::GetInstance();
+    app.TriggerTouchTimeout();
+}
+
+// 重置并启动 Tim1
+void TouchButton::ResetAndStartTim1() {
+    if (tim1_handle_) {
+        esp_timer_stop(tim1_handle_);
+        esp_timer_start_once(tim1_handle_, TIM1_TIMEOUT_US);
+        ESP_LOGI(TAG, "Tim1 reset and started (5s)");
+    }
+}
+
+// 重置并启动 Tim2
+void TouchButton::ResetAndStartTim2() {
+    if (tim2_handle_) {
+        esp_timer_stop(tim2_handle_);
+        esp_timer_start_once(tim2_handle_, TIM2_TIMEOUT_US);
+        ESP_LOGI(TAG, "Tim2 reset and started (30s)");
+    }
+}
+
+// 重置并启动 Tim3
+void TouchButton::ResetAndStartTim3() {
+    if (tim3_handle_) {
+        esp_timer_stop(tim3_handle_);
+        esp_timer_start_once(tim3_handle_, TIM3_TIMEOUT_US);
+        ESP_LOGI(TAG, "Tim3 reset and started (500ms)");
+    }
+}
+
+// 停止 Tim1
+void TouchButton::StopTim1() {
+    if (tim1_handle_) {
+        esp_timer_stop(tim1_handle_);
+        ESP_LOGI(TAG, "Tim1 stopped");
+    }
+}
+
+// 停止 Tim2
+void TouchButton::StopTim2() {
+    if (tim2_handle_) {
+        esp_timer_stop(tim2_handle_);
+        ESP_LOGI(TAG, "Tim2 stopped");
+    }
+}
+
+// 停止 Tim3
+void TouchButton::StopTim3() {
+    if (tim3_handle_) {
+        esp_timer_stop(tim3_handle_);
+        ESP_LOGI(TAG, "Tim3 stopped");
+    }
+}
+
+// 获取多次触摸标志位状态
+bool TouchButton::IsMultipleTouchActive() {
+    return multiple_touch_flag_;
+}
+
+// 设置多次触摸标志位
+void TouchButton::SetMultipleTouchFlag(bool value) {
+    multiple_touch_flag_ = value;
+    ESP_LOGI(TAG, "Multiple touch flag set to: %s", value ? "true" : "false");
+}
+
+// 触摸判断函数
+void TouchButton::HandleTouchJudgment() {
+    auto& app = Application::GetInstance();
+    
+    if (!multiple_touch_flag_) {
+        // 单次触摸：multiple == false
+        ESP_LOGI(TAG, "Single touch detected");
+        
+        // 置位多次触摸标志位为 true
+        multiple_touch_flag_ = true;
+        
+        // 播放搞怪 UI、音频
+        app.SetFunnyEmotion();
+        
+        // 停止 Tim2（如果正在运行）
+        StopTim2();
+        
+        // 重置并重启 Tim3、Tim1
+        ResetAndStartTim3();
+        ResetAndStartTim1();
+        
+    } else {
+        // 多次触摸：multiple == true
+        ESP_LOGI(TAG, "Multiple touch detected");
+        
+        // 保持多次触摸标志位为 true
+        multiple_touch_flag_ = true;
+        
+        // 播放开心 UI、音频
+        app.SetHappyEmotion();
+        
+        // 停止 Tim2（如果正在运行）
+        StopTim2();
+        
+        // 重置并重启 Tim3、Tim1
+        ResetAndStartTim3();
+        ResetAndStartTim1();
+    }
+}
+
 /*
-    ��ť�¼���������
+    按钮事件处理函数
 */
 void TouchButton::handleButtonEvent(touch_button_handle_t out_handle, touch_button_message_t *out_message, void *arg) {
     (void) out_handle; // Unused
     auto& app = Application::GetInstance();
     
-    // ��ӡ��ϸ�Ĵ����¼���Ϣ
+    // 在对话状态或聆听状态下，忽略金属触摸片的功能
+    auto state = app.GetDeviceState();
+    if (state == kDeviceStateListening || state == kDeviceStateSpeaking) {
+        ESP_LOGI(TAG, "Touch ignored: device is in listening or speaking state");
+        return;
+    }
+    
+    // 打印详细的触摸事件信息
     const char* event_name = "UNKNOWN";
     if (out_message->event == TOUCH_BUTTON_EVT_ON_PRESS) {
         event_name = "PRESS";
@@ -92,85 +298,68 @@ void TouchButton::handleButtonEvent(touch_button_handle_t out_handle, touch_butt
     
     ESP_LOGI(TAG, "========== Touch Event Detected ==========");
     ESP_LOGI(TAG, "Event: %s (code=%d)", event_name, out_message->event);
-    ESP_LOGI(TAG, "Channel: TP%d (GPIO%d)", (int)arg == TP4_NUM_4 ? 14 : (int)arg == TP3_NUM_5 ? 13 : (int)arg == TP2_NUM_6 ? 12 : 11, 
-             (int)arg == TP4_NUM_4 ? 14 : (int)arg == TP3_NUM_5 ? 13 : (int)arg == TP2_NUM_6 ? 12 : 11);
+    ESP_LOGI(TAG, "Channel: TP%d (GPIO%d)", (int)(intptr_t)arg == TP4_NUM_4 ? 14 : (int)(intptr_t)arg == TP3_NUM_5 ? 13 : (int)(intptr_t)arg == TP2_NUM_6 ? 12 : 11, 
+             (int)(intptr_t)arg == TP4_NUM_4 ? 14 : (int)(intptr_t)arg == TP3_NUM_5 ? 13 : (int)(intptr_t)arg == TP2_NUM_6 ? 12 : 11);
     ESP_LOGI(TAG, "===========================================");
 
-    // ȫ�ִ������� - �κΰ�ť����ʱ����
+    // 触摸片按下处理 (GPIO13/GPIO14 - TP3_NUM_5/TP4_NUM_4)
     if (out_message->event == TOUCH_BUTTON_EVT_ON_PRESS) {
-        ESP_LOGI(TAG, "Touch Button Pressed! Calling ToggleChatState...");
-        // ����Ŀ����Ŀ��ʹ�� ToggleChatState ��� OnTouch
-        app.ToggleChatState();
-    }
-    
-    // �������� WiFi ����
-    if (out_message->event == TOUCH_BUTTON_EVT_ON_LONGPRESS) {
-        ESP_LOGI(TAG, "Touch Button Long Pressed! Entering Wifi Configuration Mode...");
-        // ����Ŀ����Ŀ��ʹ�� EnterWifiConfigMode ��� ResetWifiConfiguration
-        auto& board = Board::GetInstance();
-        // ����Ƿ��� WifiBoard
-        WifiBoard* wifi_board = dynamic_cast<WifiBoard*>(&board);
-        if (wifi_board) {
-            wifi_board->EnterWifiConfigMode();
-        } else {
-            // ����Ƿ��� DualNetworkBoard
-            DualNetworkBoard* dual_board = dynamic_cast<DualNetworkBoard*>(&board);
-            if (dual_board) {
-                // �����˫����壬��ȡ��ǰ�� WiFi �岢���� EnterWifiConfigMode
-                Board& current_board = dual_board->GetCurrentBoard();
-                WifiBoard* current_wifi_board = dynamic_cast<WifiBoard*>(&current_board);
-                if (current_wifi_board) {
-                    current_wifi_board->EnterWifiConfigMode();
-                }
-            }
+        int channel = (int)(intptr_t)arg;
+        
+        // GPIO13 和 GPIO14 是触摸片
+        if (channel == TP4_NUM_4 || channel == TP3_NUM_5) {
+            ESP_LOGI(TAG, "Touch Pad Pressed! Calling HandleTouchJudgment...");
+            // 触发触摸事件位并调用触摸判断函数
+            app.TriggerTouchDetected();
+            HandleTouchJudgment();
         }
     }
 
-    // ���ݲ�ͬ�Ĵ���ͨ�������ض��߼�
-    switch ((int)arg) {
+    // 根据不同的触摸通道处理特定逻辑（日志输出）
+    switch ((int)(intptr_t)arg) {
         case TP4_NUM_4:
             if (out_message->event == TOUCH_BUTTON_EVT_ON_PRESS) {  
-                ESP_LOGI(TAG, "Button[%d] Press", (int)arg);
+                ESP_LOGI(TAG, "TouchPad[GPIO14] Press");
             } else if (out_message->event == TOUCH_BUTTON_EVT_ON_RELEASE) { 
-                ESP_LOGI(TAG, "Button[%d] Release", (int)arg);
+                ESP_LOGI(TAG, "TouchPad[GPIO14] Release");
             } else if (out_message->event == TOUCH_BUTTON_EVT_ON_LONGPRESS) {   
-                ESP_LOGI(TAG, "Button[%d] LongPress", (int)arg);
+                ESP_LOGI(TAG, "TouchPad[GPIO14] LongPress");
             }
             break;
         case TP3_NUM_5:
             if (out_message->event == TOUCH_BUTTON_EVT_ON_PRESS) {  
-                ESP_LOGI(TAG, "Button[%d] Press", (int)arg);
+                ESP_LOGI(TAG, "TouchPad[GPIO13] Press");
             } else if (out_message->event == TOUCH_BUTTON_EVT_ON_RELEASE) { 
-                ESP_LOGI(TAG, "Button[%d] Release", (int)arg);
+                ESP_LOGI(TAG, "TouchPad[GPIO13] Release");
             } else if (out_message->event == TOUCH_BUTTON_EVT_ON_LONGPRESS) {   
-                ESP_LOGI(TAG, "Button[%d] LongPress", (int)arg);
+                ESP_LOGI(TAG, "TouchPad[GPIO13] LongPress");
             }
             break;
         case TP2_NUM_6:
             if (out_message->event == TOUCH_BUTTON_EVT_ON_PRESS) {  
-                ESP_LOGI(TAG, "Button[%d] Press", (int)arg);
+                ESP_LOGI(TAG, "Button[GPIO12] Press");
             } else if (out_message->event == TOUCH_BUTTON_EVT_ON_RELEASE) { 
-                ESP_LOGI(TAG, "Button[%d] Release", (int)arg);
+                ESP_LOGI(TAG, "Button[GPIO12] Release");
             } else if (out_message->event == TOUCH_BUTTON_EVT_ON_LONGPRESS) {   
-                ESP_LOGI(TAG, "Button[%d] LongPress", (int)arg);
+                ESP_LOGI(TAG, "Button[GPIO12] LongPress");
             }
             break;
         case TP1_NUM_7:
             if (out_message->event == TOUCH_BUTTON_EVT_ON_PRESS) {  
-                ESP_LOGI(TAG, "Button[%d] Press", (int)arg);
+                ESP_LOGI(TAG, "Button[GPIO11] Press");
             } else if (out_message->event == TOUCH_BUTTON_EVT_ON_RELEASE) { 
-                ESP_LOGI(TAG, "Button[%d] Release", (int)arg);
+                ESP_LOGI(TAG, "Button[GPIO11] Release");
             } else if (out_message->event == TOUCH_BUTTON_EVT_ON_LONGPRESS) {   
-                ESP_LOGI(TAG, "Button[%d] LongPress", (int)arg);
+                ESP_LOGI(TAG, "Button[GPIO11] LongPress");
             }
             break;
         default:
-            ESP_LOGW(TAG, "Unknown button: %d", (int)arg);
+            ESP_LOGW(TAG, "Unknown button: %d", (int)(intptr_t)arg);
     }
 }
 
 /*
- * ��ӡ������ԭʼ����
+ * 打印触摸板原始数据
  */
 void TouchButton::PrintTouchPadData() {
     ESP_LOGI(TAG, "========== Touch Pad Raw Data ==========");
@@ -180,9 +369,9 @@ void TouchButton::PrintTouchPadData() {
         uint32_t raw_value = 0;
         uint32_t filtered_value = 0;
         
-        // ��ȡ������ԭʼ���ݣ�δ�˲���
+        // 读取触摸板原始数据（未滤波）
         esp_err_t ret1 = touch_pad_read_raw_data(channel, &raw_value);
-        // ��ȡ�������˲��������
+        // 读取触摸板滤波后的数据
         esp_err_t ret2 = touch_pad_filter_read_smooth(channel, &filtered_value);
         
         int gpio_num = (channel == TP4_NUM_4) ? 14 : 
@@ -210,14 +399,14 @@ void TouchButton::PrintTouchPadData() {
 }
 
 /*
- * ������������
+ * 触摸板监测任务
  */
 static void touch_pad_monitor_task(void* arg) {
     int interval_ms = (int)(intptr_t)arg;
     TickType_t delay_ticks = pdMS_TO_TICKS(interval_ms);
     int count = 0;
     
-    // �ȵȴ�һ�£�ȷ��ϵͳ�ȶ�
+    // 先等待一下，确保系统稳定
     vTaskDelay(pdMS_TO_TICKS(500));
     
     ESP_LOGI(TAG, "=== Touch pad monitor task started, interval=%d ms ===", interval_ms);
@@ -231,7 +420,7 @@ static void touch_pad_monitor_task(void* arg) {
 }
 
 /*
- * �������������ݼ������
+ * 启动触摸板数据监测任务
  */
 void TouchButton::StartTouchPadMonitor(int interval_ms) {
     static bool task_started = false;
@@ -250,7 +439,7 @@ void TouchButton::StartTouchPadMonitor(int interval_ms) {
         (void*)(intptr_t)interval_ms,
         5,
         &task_handle,
-        1  // �����ں���1��
+        1  // 运行在核心1上
     );
     
     if (ret == pdPASS && task_handle != NULL) {

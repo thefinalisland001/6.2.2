@@ -11,6 +11,9 @@
 #include "settings.h"
 #include "led/gpio_led.h"
 #include "led/single_led.h"
+#include "boards/common/touch_button.h"
+#include "wifi_board.h"
+#include "dual_network_board.h"
 
 #include <cstring>
 #include <esp_log.h>
@@ -183,7 +186,16 @@ void Application::Run() {
         MAIN_EVENT_START_LISTENING |
         MAIN_EVENT_STOP_LISTENING |
         MAIN_EVENT_ACTIVATION_DONE |
-        MAIN_EVENT_STATE_CHANGED;
+        MAIN_EVENT_STATE_CHANGED |
+        // 触摸片相关事件位
+        MAIN_EVENT_EMOTION_RESTORE |
+        MAIN_EVENT_EMOTION_SAD |
+        MAIN_EVENT_TOUCH_TIMEOUT |
+        MAIN_EVENT_TOUCH_DETECTED |
+        MAIN_EVENT_BUTTON_PRESSED |
+        // IO46 按键相关事件位
+        MAIN_EVENT_BTN_CLICK |
+        MAIN_EVENT_BTN_LONG_PRESS;
 
     while (true) {
         auto bits = xEventGroupWaitBits(event_group_, ALL_EVENTS, pdTRUE, pdFALSE, portMAX_DELAY);
@@ -263,12 +275,45 @@ void Application::Run() {
                 SystemInfo::PrintHeapStats();
             }
         }
+
+        // 触摸片相关事件处理
+        if (bits & MAIN_EVENT_EMOTION_RESTORE) {
+            HandleEmotionRestoreEvent();
+        }
+
+        if (bits & MAIN_EVENT_EMOTION_SAD) {
+            HandleEmotionSadEvent();
+        }
+
+        if (bits & MAIN_EVENT_TOUCH_TIMEOUT) {
+            HandleTouchTimeoutEvent();
+        }
+
+        if (bits & MAIN_EVENT_TOUCH_DETECTED) {
+            HandleTouchDetectedEvent();
+        }
+
+        if (bits & MAIN_EVENT_BUTTON_PRESSED) {
+            HandleButtonPressedEvent();
+        }
+
+        // IO46 按键相关事件处理
+        if (bits & MAIN_EVENT_BTN_CLICK) {
+            HandleButtonClickEvent();
+        }
+
+        if (bits & MAIN_EVENT_BTN_LONG_PRESS) {
+            HandleButtonLongPressEvent();
+        }
     }
 }
 
 void Application::HandleNetworkConnectedEvent() {
     ESP_LOGI(TAG, "Network connected");
     auto state = GetDeviceState();
+
+    // 播放网络已连接提示音
+    PlaySound(Lang::Sounds::OGG_NETWORK_CONNECTED);
 
     if (state == kDeviceStateStarting || state == kDeviceStateWifiConfiguring) {
         // Network is ready, start activation
@@ -1095,4 +1140,186 @@ void Application::TurnOnLed(uint8_t brightness) {
     });
 }
 
-//这个是一个注释
+// ==================== 触摸片相关接口函数 ====================
+
+void Application::TriggerEmotionRestore() {
+    xEventGroupSetBits(event_group_, MAIN_EVENT_EMOTION_RESTORE);
+}
+
+void Application::TriggerEmotionSad() {
+    xEventGroupSetBits(event_group_, MAIN_EVENT_EMOTION_SAD);
+}
+
+void Application::TriggerTouchTimeout() {
+    xEventGroupSetBits(event_group_, MAIN_EVENT_TOUCH_TIMEOUT);
+}
+
+void Application::TriggerTouchDetected() {
+    xEventGroupSetBits(event_group_, MAIN_EVENT_TOUCH_DETECTED);
+}
+
+void Application::TriggerButtonPressed() {
+    xEventGroupSetBits(event_group_, MAIN_EVENT_BUTTON_PRESSED);
+}
+
+// 设置搞怪表情和播放音频
+void Application::SetFunnyEmotion() {
+    ESP_LOGI(TAG, "Setting funny emotion (single touch)");
+    auto display = Board::GetInstance().GetDisplay();
+    
+    // 设置搞怪表情 - 使用占位符表情名称，实际表情名称需要根据资源文件调整
+    display->SetEmotion("anger");  // 占位符：搞怪表情
+    
+    // 播放搞怪音频 - 使用占位符，实际音频需要根据资源文件调整
+    // audio_service_.PlaySound("funny_sound");  // 占位符：搞怪音频
+    ESP_LOGI(TAG, "Funny emotion set (placeholder: actual resource needed)");
+}
+
+// 设置开心表情和播放音频
+void Application::SetHappyEmotion() {
+    ESP_LOGI(TAG, "Setting happy emotion (multiple touch)");
+    auto display = Board::GetInstance().GetDisplay();
+    
+    // 设置开心表情 - 使用占位符表情名称，实际表情名称需要根据资源文件调整
+    display->SetEmotion("happy");  // 占位符：开心表情
+    
+    // 播放开心音频 - 使用占位符，实际音频需要根据资源文件调整
+    // audio_service_.PlaySound("happy_sound");  // 占位符：开心音频
+    ESP_LOGI(TAG, "Happy emotion set (placeholder: actual resource needed)");
+}
+
+// 恢复默认表情
+void Application::RestoreDefaultEmotion() {
+    ESP_LOGI(TAG, "Restoring default emotion");
+    auto display = Board::GetInstance().GetDisplay();
+    
+    // 恢复默认表情
+    display->SetEmotion("neutral");
+    ESP_LOGI(TAG, "Default emotion restored");
+}
+
+// 设置难过表情和播放音频
+void Application::SetSadEmotion() {
+    ESP_LOGI(TAG, "Setting sad emotion (idle timeout)");
+    auto display = Board::GetInstance().GetDisplay();
+    
+    // 设置难过表情 - 使用占位符表情名称，实际表情名称需要根据资源文件调整
+    display->SetEmotion("sad");  // 占位符：难过表情
+    
+    // 播放难过音频 - 使用占位符，实际音频需要根据资源文件调整
+    // audio_service_.PlaySound("sad_sound");  // 占位符：难过音频
+    ESP_LOGI(TAG, "Sad emotion set (placeholder: actual resource needed)");
+}
+
+// ==================== 触摸片相关事件处理函数 ====================
+
+// 表情恢复事件处理
+void Application::HandleEmotionRestoreEvent() {
+    ESP_LOGI(TAG, "HandleEmotionRestoreEvent: Restoring default emotion after 5s");
+    RestoreDefaultEmotion();
+}
+
+// 难过表情事件处理
+void Application::HandleEmotionSadEvent() {
+    ESP_LOGI(TAG, "HandleEmotionSadEvent: Setting sad emotion after 30s idle");
+    SetSadEmotion();
+}
+
+// 连续触摸超时事件处理
+void Application::HandleTouchTimeoutEvent() {
+    ESP_LOGI(TAG, "HandleTouchTimeoutEvent: Resetting multiple touch flag");
+    // 重置多次触摸标志位
+    TouchButton::SetMultipleTouchFlag(false);
+}
+
+// 触摸检测事件处理
+void Application::HandleTouchDetectedEvent() {
+    ESP_LOGI(TAG, "HandleTouchDetectedEvent: Touch detected");
+    // 触摸检测事件主要用于日志记录，实际处理在 TouchButton::HandleTouchJudgment() 中完成
+}
+
+// 按键按下事件处理
+void Application::HandleButtonPressedEvent() {
+    ESP_LOGI(TAG, "HandleButtonPressedEvent: Button pressed");
+    // 按键按下事件处理逻辑，可以根据需要扩展
+}
+
+// ==================== IO46 按键相关接口函数 ====================
+
+void Application::TriggerButtonClick() {
+    xEventGroupSetBits(event_group_, MAIN_EVENT_BTN_CLICK);
+}
+
+void Application::TriggerButtonLongPress() {
+    xEventGroupSetBits(event_group_, MAIN_EVENT_BTN_LONG_PRESS);
+}
+
+// ==================== IO46 按键相关事件处理函数 ====================
+
+// 按键单击事件处理：打断或开始聆听（清除之前的聆听内容）
+void Application::HandleButtonClickEvent() {
+    ESP_LOGI(TAG, "HandleButtonClickEvent: Button clicked, delegating to HandleToggleChatEvent");
+    // 直接调用已经正常工作的 HandleToggleChatEvent，保证行为一致
+    HandleToggleChatEvent();
+}
+
+// 按键长按事件处理：进入配网模式或切换网络类型
+void Application::HandleButtonLongPressEvent() {
+    ESP_LOGI(TAG, "HandleButtonLongPressEvent: Button long pressed (3s)");
+    auto state = GetDeviceState();
+    auto& board = Board::GetInstance();
+    
+    if (state == kDeviceStateWifiConfiguring) {
+        // 配网模式中长按：切换 4G 和 WiFi
+        ESP_LOGI(TAG, "Long press in WiFi config mode, switching network type...");
+        
+        // 检查是否是 DualNetworkBoard
+        DualNetworkBoard* dual_board = dynamic_cast<DualNetworkBoard*>(&board);
+        if (dual_board) {
+            dual_board->SwitchNetworkType();
+            ESP_LOGI(TAG, "Network type switched");
+        } else {
+            ESP_LOGW(TAG, "Not a DualNetworkBoard, cannot switch network type");
+        }
+    } else {
+        // 其他状态长按：进入配网模式
+        ESP_LOGI(TAG, "Long press, entering WiFi config mode...");
+        
+        // 播放配网中提示音
+        PlaySound(Lang::Sounds::OGG_WIFI_CONFIGURING);
+        
+        // 先停止当前音频通道
+        if (protocol_ && protocol_->IsAudioChannelOpened()) {
+            protocol_->CloseAudioChannel();
+        }
+        
+        // 检查是否是 WifiBoard
+        WifiBoard* wifi_board = dynamic_cast<WifiBoard*>(&board);
+        if (wifi_board) {
+            wifi_board->EnterWifiConfigMode();
+        } else {
+            // 检查是否是 DualNetworkBoard
+            DualNetworkBoard* dual_board = dynamic_cast<DualNetworkBoard*>(&board);
+            if (dual_board) {
+                // 检查当前网络类型
+                if (dual_board->GetNetworkType() == NetworkType::ML307) {
+                    // 当前是 4G 模式，先切换到 WiFi 模式
+                    ESP_LOGI(TAG, "Current network is 4G, switching to WiFi first...");
+                    dual_board->SwitchNetworkType();
+                    // 切换后需要等待一小段时间让网络初始化
+                    vTaskDelay(pdMS_TO_TICKS(500));
+                }
+                
+                // 现在应该是 WiFi 模式了，获取 WiFi 板进入配网
+                Board& current_board = dual_board->GetCurrentBoard();
+                WifiBoard* current_wifi_board = dynamic_cast<WifiBoard*>(&current_board);
+                if (current_wifi_board) {
+                    ESP_LOGI(TAG, "Entering WiFi config mode...");
+                    current_wifi_board->EnterWifiConfigMode();
+                } else {
+                    ESP_LOGE(TAG, "Failed to get WifiBoard after switching network type");
+                }
+            }
+        }
+    }
+}

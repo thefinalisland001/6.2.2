@@ -206,27 +206,27 @@ private:
     }
 
     void InitializeButtons() {
-        boot_button_.OnClick([this]() {
-            ESP_LOGI(TAG, "Button boot_button_ pressed (OnClick)");
+        // IO46 按键配置：
+        // - 上拉，按下为低电平 (active_high = false)
+        // - 单击：打断或开始聆听（清除之前的聆听内容）
+        // - 长按 3s：进入配网模式
+        // - 配网模式中长按 3s：切换 4G 和 WiFi
+        
+        // 单击事件：使用事件位触发
+        boot_button_.OnClick([]() {
+            ESP_LOGI(TAG, "Button IO46 clicked (single click)");
             auto& app = Application::GetInstance();
-            app.ToggleChatState();
-        });
-        boot_button_.OnMultipleClick([this]() {
-            ESP_LOGI(TAG, "Button boot_button_ pressed (OnMultipleClick, 3 times)");
-            auto& wifi_board = static_cast<WifiBoard&>(GetCurrentBoard());
-            wifi_board.EnterWifiConfigMode();
-        }, 3);
-        boot_button_.OnDoubleClick([this]() {
-            ESP_LOGI(TAG, "Button boot_button_ pressed (OnDoubleClick)");
-            SwitchNetworkType();
-        });
-        boot_button_.OnLongPress([this]() {
-            ESP_LOGI(TAG, "Button boot_button_ pressed (OnLongPress)");
-            auto& app = Application::GetInstance();
-            app.OnLongPress();
+            app.TriggerButtonClick();
         });
         
-        ESP_LOGI(TAG, "Button initialized on GPIO%d", BOOT_BUTTON_GPIO);
+        // 长按事件：使用事件位触发（3s 长按）
+        boot_button_.OnLongPress([]() {
+            ESP_LOGI(TAG, "Button IO46 long pressed (3s)");
+            auto& app = Application::GetInstance();
+            app.TriggerButtonLongPress();
+        });
+        
+        ESP_LOGI(TAG, "Button initialized on GPIO%d (pull-up, active low)", BOOT_BUTTON_GPIO);
     }
 
     // GC9A01-SPI1��ʼ��-������ʾС��
@@ -352,7 +352,7 @@ private:
 
 public:
     DoitAiEyeVisionBoard() : DualNetworkBoard(ML307_TX_PIN, ML307_RX_PIN, GPIO_NUM_NC, 0),  // 默认使用 WiFi 模式 (0=WiFi, 1=4G)
-        boot_button_(BOOT_BUTTON_GPIO) {
+        boot_button_(BOOT_BUTTON_GPIO, false, 3000) {  // GPIO46, 上拉(active_low=false), 长按3秒
 
         // 修复 IO6/IO7 上电默认 JTAG 功能导致的 I2S 信号冲突
         gpio_reset_pin(AUDIO_I2S_GPIO_DOUT);
