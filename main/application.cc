@@ -918,6 +918,8 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateWifiConfiguring:
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(false);
+            // 播放配网中提示音（在事件循环中播放，确保首次启动也能播放）
+            audio_service_.PlaySound(Lang::Sounds::OGG_WIFI_CONFIGURING);
             break;
         default:
             // Do nothing
@@ -1290,15 +1292,13 @@ void Application::HandleButtonLongPressEvent() {
         // 其他状态长按：进入配网模式
         ESP_LOGI(TAG, "Long press, entering WiFi config mode...");
         
-        // 播放配网中提示音
-        PlaySound(Lang::Sounds::OGG_WIFI_CONFIGURING);
-        
         // 先停止当前音频通道
         if (protocol_ && protocol_->IsAudioChannelOpened()) {
             protocol_->CloseAudioChannel();
         }
         
         // 检查是否是 WifiBoard
+        // 注意：配网中提示音在 StartWifiConfigMode() 中统一播放
         WifiBoard* wifi_board = dynamic_cast<WifiBoard*>(&board);
         if (wifi_board) {
             wifi_board->EnterWifiConfigMode();

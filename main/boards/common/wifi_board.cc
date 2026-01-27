@@ -160,7 +160,10 @@ void WifiBoard::OnWifiConnectTimeout(void* arg) {
 void WifiBoard::StartWifiConfigMode() {
     in_config_mode_ = true;
     // Transition to wifi configuring state
+    // 注意：配网中提示音在 Application::HandleStateChangedEvent() 中播放
+    // 这样可以确保首次启动时也能播放（因为那时事件循环已经开始）
     Application::GetInstance().SetDeviceState(kDeviceStateWifiConfiguring);
+    
 #ifdef CONFIG_USE_HOTSPOT_WIFI_PROVISIONING
     auto& wifi_manager = WifiManager::GetInstance();
 
