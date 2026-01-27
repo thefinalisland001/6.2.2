@@ -70,7 +70,7 @@
 
 
 // 分辨率 (0.99寸 128x128 圆形LCD)
-#define DISPLAY_WIDTH   128
+#define DISPLAY_WIDTH  128
 #define DISPLAY_HEIGHT  128
 // 显示翻转
 #define DISPLAY_MIRROR_X false
