@@ -193,9 +193,9 @@ bool Assets::Apply() {
         if (light_theme != nullptr) {
             light_theme->set_emoji_collection(custom_emoji_collection);
         }
-        if (dark_theme != nullptr) {
-            dark_theme->set_emoji_collection(custom_emoji_collection);
-        }
+        // if (dark_theme != nullptr) {
+        //     dark_theme->set_emoji_collection(custom_emoji_collection);
+        // }
     }
 
     cJSON* skin = cJSON_GetObjectItem(root, "skin");

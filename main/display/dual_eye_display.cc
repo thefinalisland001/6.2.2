@@ -8,8 +8,7 @@
 #include "lvgl_display/lvgl_theme.h"
 #include "lvgl_display/gif/lvgl_gif.h"
 
-// Otto emoji GIF 组件
-#include <otto_emoji_gif.h>
+#include "display_Image/display_image.h"
 
 #define TAG "DualEyeDisplay"
 
@@ -95,12 +94,14 @@ void DualEyeDisplay::InitializeEyeEmojis() {
     gif_emoji_collection->AddEmoji("delicious", new LvglRawImage((void*)happy.data, happy.data_size));
     gif_emoji_collection->AddEmoji("kissy", new LvglRawImage((void*)happy.data, happy.data_size));
     gif_emoji_collection->AddEmoji("silly", new LvglRawImage((void*)happy.data, happy.data_size));
-    
+    gif_emoji_collection->AddEmoji("good", new LvglRawImage((void*)good.data, good.data_size));
+    gif_emoji_collection->AddEmoji("ok", new LvglRawImage((void*)ok.data, ok.data_size));
+
     // 悲伤类表情 -> sad
     gif_emoji_collection->AddEmoji("sad", new LvglRawImage((void*)sad.data, sad.data_size));
     gif_emoji_collection->AddEmoji("crying", new LvglRawImage((void*)sad.data, sad.data_size));
     
-    // 愤怒类表情 -> anger
+    // 愤怒类表情 -> anger·
     gif_emoji_collection->AddEmoji("anger", new LvglRawImage((void*)anger.data, anger.data_size));
     gif_emoji_collection->AddEmoji("angry", new LvglRawImage((void*)anger.data, anger.data_size));
     
@@ -118,6 +119,8 @@ void DualEyeDisplay::InitializeEyeEmojis() {
     // 默认/启动图标映射 -> staticstate
     gif_emoji_collection->AddEmoji("microchip_ai", new LvglRawImage((void*)staticstate.data, staticstate.data_size));
     ESP_LOGI(TAG, "Added emoji: microchip_ai");
+
+
     
     // 将 GIF 表情集合添加到主题中
     auto& theme_manager = LvglThemeManager::GetInstance();

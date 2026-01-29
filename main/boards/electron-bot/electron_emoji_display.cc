@@ -8,7 +8,7 @@
 #include "display/lvgl_display/emoji_collection.h"
 #include "display/lvgl_display/lvgl_image.h"
 #include "display/lvgl_display/lvgl_theme.h"
-#include "otto_emoji_gif.h"
+#include "display_Image/display_image.h"
 
 #define TAG "ElectronEmojiDisplay"
 ElectronEmojiDisplay::ElectronEmojiDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_handle_t panel, int width, int height, int offset_x, int offset_y, bool mirror_x, bool mirror_y,
@@ -41,6 +41,8 @@ void ElectronEmojiDisplay::InitializeElectronEmojis() {
     otto_emoji_collection->AddEmoji("delicious", new LvglRawImage((void*)happy.data, happy.data_size));
     otto_emoji_collection->AddEmoji("kissy", new LvglRawImage((void*)happy.data, happy.data_size));
     otto_emoji_collection->AddEmoji("silly", new LvglRawImage((void*)happy.data, happy.data_size));
+    otto_emoji_collection->AddEmoji("good", new LvglRawImage((void*)good.data, good.data_size));
+    otto_emoji_collection->AddEmoji("ok", new LvglRawImage((void*)ok.data, ok.data_size));
 
     // 悲伤类表情 -> sad
     otto_emoji_collection->AddEmoji("sad", new LvglRawImage((void*)sad.data, sad.data_size));
