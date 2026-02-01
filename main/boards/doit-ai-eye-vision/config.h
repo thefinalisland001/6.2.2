@@ -1,4 +1,4 @@
-﻿#ifndef _BOARD_CONFIG_H_
+#ifndef _BOARD_CONFIG_H_
 #define _BOARD_CONFIG_H_
 
 #include <driver/gpio.h>
@@ -11,8 +11,8 @@
 #define ML307_RX_PIN            GPIO_NUM_11 // Connect to module TX
 
 /*==========ES8311 Audio Codec============ */
-#define AUDIO_INPUT_SAMPLE_RATE  24000
-#define AUDIO_OUTPUT_SAMPLE_RATE 24000
+#define AUDIO_INPUT_SAMPLE_RATE  16000
+#define AUDIO_OUTPUT_SAMPLE_RATE 16000
 
 // I2C pins for ES8311
 #define AUDIO_CODEC_I2C_SDA_PIN  GPIO_NUM_5
@@ -82,7 +82,7 @@
 // #define DISPLAY_RGB_ORDER  LCD_RGB_ENDIAN_BGR
 // 偏移量
 #define DISPLAY_OFFSET_X  0
-#define DISPLAY_OFFSET_Y  0
+#define DISPLAY_OFFSET_Y  -13
 // 背光亮度控制
 #define DISPLAY_BACKLIGHT_OUTPUT_INVERT true
 #define DISPLAY_BACKLIGHT_PIN GPIO_NUM_NC

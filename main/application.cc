@@ -274,6 +274,11 @@ void Application::Run() {
             if (clock_ticks_ % 10 == 0) {
                 SystemInfo::PrintHeapStats();
             }
+
+            // 配网状态下每3秒播放一次配网提示音
+            if (GetDeviceState() == kDeviceStateWifiConfiguring && clock_ticks_ % 3 == 0) {
+                audio_service_.PlaySound(Lang::Sounds::OGG_WIFI_CONFIGURING);
+            }
         }
 
         // 触摸片相关事件处理
@@ -552,7 +557,9 @@ void Application::InitializeProtocol() {
     });
     
     protocol_->OnIncomingAudio([this](std::unique_ptr<AudioStreamPacket> packet) {
-        if (GetDeviceState() == kDeviceStateSpeaking) {
+        // Accept audio packets when in Speaking state or when TTS is about to start
+        // This fixes the issue where first few audio packets are lost due to timing
+        if (GetDeviceState() == kDeviceStateSpeaking || tts_starting_) {
             audio_service_.PushPacketToDecodeQueue(std::move(packet));
         }
     });
@@ -580,7 +587,12 @@ void Application::InitializeProtocol() {
         if (strcmp(type->valuestring, "tts") == 0) {
             auto state = cJSON_GetObjectItem(root, "state");
             if (strcmp(state->valuestring, "start") == 0) {
+                // Reset decoder immediately before any audio packets arrive
+                // This ensures clean state and prevents first audio packet loss
+                audio_service_.ResetDecoder();
+                tts_starting_ = true;  // Allow early audio packet reception
                 Schedule([this]() {
+                    tts_starting_ = false;  // Clear flag once state transition is complete
                     aborted_ = false;
                     SetDeviceState(kDeviceStateSpeaking);
                 });
@@ -913,7 +925,8 @@ void Application::HandleStateChangedEvent() {
                 // Only AFE wake word can be detected in speaking mode
                 audio_service_.EnableWakeWordDetection(audio_service_.IsAfeWakeWord());
             }
-            audio_service_.ResetDecoder();
+            // Note: ResetDecoder is now called in OnIncomingJson when tts state=start
+            // to ensure decoder is reset before any audio packets arrive
             break;
         case kDeviceStateWifiConfiguring:
             audio_service_.EnableVoiceProcessing(false);
@@ -1187,12 +1200,12 @@ void Application::SetHappyEmotion() {
     ESP_LOGI(TAG, "Setting happy emotion (multiple touch)");
     auto display = Board::GetInstance().GetDisplay();
     
-    // 设置开心表情 - 使用占位符表情名称，实际表情名称需要根据资源文件调整
-    display->SetEmotion("happy");  // 占位符：开心表情
+    // 设置开心表情
+    display->SetEmotion("happy");
     
-    // 播放开心音频 - 使用占位符，实际音频需要根据资源文件调整
-    // audio_service_.PlaySound("happy_sound");  // 占位符：开心音频
-    ESP_LOGI(TAG, "Happy emotion set (placeholder: actual resource needed)");
+    // 播放猴子开心音频
+    audio_service_.PlaySound(Lang::Sounds::OGG_MONKEY_HAPPY);
+    ESP_LOGI(TAG, "Happy emotion set with monkey happy sound");
 }
 
 // 恢复默认表情

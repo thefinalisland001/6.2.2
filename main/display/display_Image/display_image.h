@@ -48,6 +48,10 @@ LV_IMAGE_DECLARE(happy);
 LV_IMAGE_DECLARE(good);
 LV_IMAGE_DECLARE(ok);
 
+// 猴子眼睛表情 - 用于双眼显示
+LV_IMAGE_DECLARE(monkey_eye_calm_left);
+LV_IMAGE_DECLARE(monkey_eye_calm_right);
+
 // 惊吓/惊讶表情 - 表示震惊、意外等情绪
 LV_IMAGE_DECLARE(scare);
 

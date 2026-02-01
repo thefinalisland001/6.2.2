@@ -72,53 +72,54 @@ void DualEyeDisplay::SetupFullScreenGif() {
 }
 
 void DualEyeDisplay::InitializeEyeEmojis() {
-    ESP_LOGI(TAG, "初始化双眼 GIF 表情");
+    ESP_LOGI(TAG, "初始化双眼 GIF 表情 - 统一使用 monkey_eye_calm");
     
     auto gif_emoji_collection = std::make_shared<EmojiCollection>();
     
-    // 中性/平静类表情 -> staticstate (默认眼睛动画)
-    gif_emoji_collection->AddEmoji("staticstate", new LvglRawImage((void*)staticstate.data, staticstate.data_size));
-    gif_emoji_collection->AddEmoji("neutral", new LvglRawImage((void*)staticstate.data, staticstate.data_size));
-    gif_emoji_collection->AddEmoji("relaxed", new LvglRawImage((void*)staticstate.data, staticstate.data_size));
-    gif_emoji_collection->AddEmoji("sleepy", new LvglRawImage((void*)staticstate.data, staticstate.data_size));
-    gif_emoji_collection->AddEmoji("idle", new LvglRawImage((void*)staticstate.data, staticstate.data_size));
+    // 所有表情统一使用 monkey_eye_calm_left 眼睛动画
+    // 中性/平静类表情
+    gif_emoji_collection->AddEmoji("staticstate", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("neutral", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("relaxed", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("sleepy", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("idle", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
     
-    // 积极/开心类表情 -> happy
-    gif_emoji_collection->AddEmoji("happy", new LvglRawImage((void*)happy.data, happy.data_size));
-    gif_emoji_collection->AddEmoji("laughing", new LvglRawImage((void*)happy.data, happy.data_size));
-    gif_emoji_collection->AddEmoji("funny", new LvglRawImage((void*)happy.data, happy.data_size));
-    gif_emoji_collection->AddEmoji("loving", new LvglRawImage((void*)happy.data, happy.data_size));
-    gif_emoji_collection->AddEmoji("confident", new LvglRawImage((void*)happy.data, happy.data_size));
-    gif_emoji_collection->AddEmoji("winking", new LvglRawImage((void*)happy.data, happy.data_size));
-    gif_emoji_collection->AddEmoji("cool", new LvglRawImage((void*)happy.data, happy.data_size));
-    gif_emoji_collection->AddEmoji("delicious", new LvglRawImage((void*)happy.data, happy.data_size));
-    gif_emoji_collection->AddEmoji("kissy", new LvglRawImage((void*)happy.data, happy.data_size));
-    gif_emoji_collection->AddEmoji("silly", new LvglRawImage((void*)happy.data, happy.data_size));
-    gif_emoji_collection->AddEmoji("good", new LvglRawImage((void*)good.data, good.data_size));
-    gif_emoji_collection->AddEmoji("ok", new LvglRawImage((void*)ok.data, ok.data_size));
+    // 积极/开心类表情
+    gif_emoji_collection->AddEmoji("happy", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("laughing", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("funny", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("loving", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("confident", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("winking", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("cool", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("delicious", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("kissy", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("silly", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("good", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("ok", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
 
-    // 悲伤类表情 -> sad
-    gif_emoji_collection->AddEmoji("sad", new LvglRawImage((void*)sad.data, sad.data_size));
-    gif_emoji_collection->AddEmoji("crying", new LvglRawImage((void*)sad.data, sad.data_size));
+    // 悲伤类表情
+    gif_emoji_collection->AddEmoji("sad", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("crying", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
     
-    // 愤怒类表情 -> anger·
-    gif_emoji_collection->AddEmoji("anger", new LvglRawImage((void*)anger.data, anger.data_size));
-    gif_emoji_collection->AddEmoji("angry", new LvglRawImage((void*)anger.data, anger.data_size));
+    // 愤怒类表情
+    gif_emoji_collection->AddEmoji("anger", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("angry", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
     
-    // 惊讶类表情 -> scare
-    gif_emoji_collection->AddEmoji("scare", new LvglRawImage((void*)scare.data, scare.data_size));
-    gif_emoji_collection->AddEmoji("surprised", new LvglRawImage((void*)scare.data, scare.data_size));
-    gif_emoji_collection->AddEmoji("shocked", new LvglRawImage((void*)scare.data, scare.data_size));
+    // 惊讶类表情
+    gif_emoji_collection->AddEmoji("scare", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("surprised", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("shocked", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
     
-    // 思考/困惑类表情 -> buxue
-    gif_emoji_collection->AddEmoji("buxue", new LvglRawImage((void*)buxue.data, buxue.data_size));
-    gif_emoji_collection->AddEmoji("thinking", new LvglRawImage((void*)buxue.data, buxue.data_size));
-    gif_emoji_collection->AddEmoji("confused", new LvglRawImage((void*)buxue.data, buxue.data_size));
-    gif_emoji_collection->AddEmoji("embarrassed", new LvglRawImage((void*)buxue.data, buxue.data_size));
+    // 思考/困惑类表情
+    gif_emoji_collection->AddEmoji("buxue", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("thinking", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("confused", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    gif_emoji_collection->AddEmoji("embarrassed", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
 
-    // 默认/启动图标映射 -> staticstate
-    gif_emoji_collection->AddEmoji("microchip_ai", new LvglRawImage((void*)staticstate.data, staticstate.data_size));
-    ESP_LOGI(TAG, "Added emoji: microchip_ai");
+    // 默认/启动图标映射
+    gif_emoji_collection->AddEmoji("microchip_ai", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
+    ESP_LOGI(TAG, "Added all emojis using monkey_eye_calm");
 
 
     
@@ -134,7 +135,7 @@ void DualEyeDisplay::InitializeEyeEmojis() {
         dark_theme->set_emoji_collection(gif_emoji_collection);
     }
     
-    // 设置默认表情为 staticstate (眼睛动画)
+    // 设置默认表情为 monkey_eye_calm (眼睛动画)
     SetEmotion("staticstate");
     
     ESP_LOGI(TAG, "双眼 GIF 表情初始化完成");
