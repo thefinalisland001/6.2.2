@@ -22,6 +22,7 @@ esp_timer_handle_t TouchButton::tim1_handle_ = nullptr;
 esp_timer_handle_t TouchButton::tim2_handle_ = nullptr;
 esp_timer_handle_t TouchButton::tim3_handle_ = nullptr;
 bool TouchButton::multiple_touch_flag_ = false;
+int64_t TouchButton::last_touch_time_ms_ = 0;
 
 /* Touch buttons channel array */
 static const touch_pad_t channel_array[TOUCH_BUTTON_NUM] = {
@@ -284,6 +285,22 @@ void TouchButton::handleButtonEvent(touch_button_handle_t out_handle, touch_butt
     if (state == kDeviceStateListening || state == kDeviceStateSpeaking) {
         ESP_LOGI(TAG, "Touch ignored: device is in listening or speaking state");
         return;
+    }
+    
+    // 软件消抖：仅对 PRESS 事件进行消抖处理
+    if (out_message->event == TOUCH_BUTTON_EVT_ON_PRESS) {
+        int64_t current_time_ms = esp_timer_get_time() / 1000;  // 微秒转毫秒
+        int64_t time_diff = current_time_ms - last_touch_time_ms_;
+        
+        if (time_diff < TOUCH_DEBOUNCE_MS && last_touch_time_ms_ != 0) {
+            ESP_LOGI(TAG, "Touch debounced: interval=%lld ms (< %d ms), ignored", 
+                     time_diff, TOUCH_DEBOUNCE_MS);
+            return;
+        }
+        
+        // 更新上次触摸时间
+        last_touch_time_ms_ = current_time_ms;
+        ESP_LOGI(TAG, "Touch accepted: interval=%lld ms", time_diff);
     }
     
     // 打印详细的触摸事件信息

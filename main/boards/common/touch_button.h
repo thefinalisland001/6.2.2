@@ -11,6 +11,9 @@
 #define TIM2_TIMEOUT_US     (30 * 1000 * 1000)    // Tim2: 30秒 - 表情结束后等待时间
 #define TIM3_TIMEOUT_US     (500 * 1000)          // Tim3: 500ms - 两次触摸间隔判断
 
+// 软件消抖时间配置（单位：毫秒）
+#define TOUCH_DEBOUNCE_MS   100                   // 触摸消抖时间: 100ms
+
 class TouchButton {
 public:
     TouchButton();
@@ -84,6 +87,9 @@ private:
     
     // 多次触摸标志位
     static bool multiple_touch_flag_;
+    
+    // 软件消抖：上次触摸时间戳（单位：毫秒）
+    static int64_t last_touch_time_ms_;
     
     // 定时器回调函数
     static void Tim1Callback(void* arg);  // 表情恢复回调
