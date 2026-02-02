@@ -7,9 +7,9 @@
 #define BOOT_BUTTON_GPIO        GPIO_NUM_46
 
 // ML307 4G Module Pins
-#define ML307_TX_PIN            GPIO_NUM_12 // Connect to module RX
-#define ML307_RX_PIN            GPIO_NUM_11 // Connect to module TX
-
+#define ML307_TX_PIN            GPIO_NUM_11 // Connect to module RX
+#define ML307_RX_PIN            GPIO_NUM_12 // Connect to module TX
+ 
 /*==========ES8311 Audio Codec============ */
 #define AUDIO_INPUT_SAMPLE_RATE  16000
 #define AUDIO_OUTPUT_SAMPLE_RATE 16000
