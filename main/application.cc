@@ -17,6 +17,7 @@
 
 #include <cstring>
 #include <esp_log.h>
+#include <esp_random.h>
 #include <cJSON.h>
 #include <driver/gpio.h>
 #include <arpa/inet.h>
@@ -1182,17 +1183,22 @@ void Application::TriggerButtonPressed() {
     xEventGroupSetBits(event_group_, MAIN_EVENT_BUTTON_PRESSED);
 }
 
-// 设置搞怪表情和播放音频
+// 设置搞怪表情和播放音频（单次触摸随机播放疑惑或搞怪）
 void Application::SetFunnyEmotion() {
     ESP_LOGI(TAG, "Setting funny emotion (single touch)");
     auto display = Board::GetInstance().GetDisplay();
     
-    // 设置搞怪表情 - 使用占位符表情名称，实际表情名称需要根据资源文件调整
-    display->SetEmotion("anger");  // 占位符：搞怪表情
+    // 设置搞怪表情
+    display->SetEmotion("anger");
     
-    // 播放搞怪音频 - 使用占位符，实际音频需要根据资源文件调整
-    // audio_service_.PlaySound("funny_sound");  // 占位符：搞怪音频
-    ESP_LOGI(TAG, "Funny emotion set (placeholder: actual resource needed)");
+    // 随机播放猴子疑惑或猴子搞怪音频
+    if (esp_random() % 2 == 0) {
+        audio_service_.PlaySound(Lang::Sounds::OGG_MONKEY_CONFUSED);
+        ESP_LOGI(TAG, "Funny emotion set with monkey confused sound");
+    } else {
+        audio_service_.PlaySound(Lang::Sounds::OGG_MONKEY_FUNNY);
+        ESP_LOGI(TAG, "Funny emotion set with monkey funny sound");
+    }
 }
 
 // 设置开心表情和播放音频
@@ -1223,12 +1229,12 @@ void Application::SetSadEmotion() {
     ESP_LOGI(TAG, "Setting sad emotion (idle timeout)");
     auto display = Board::GetInstance().GetDisplay();
     
-    // 设置难过表情 - 使用占位符表情名称，实际表情名称需要根据资源文件调整
-    display->SetEmotion("sad");  // 占位符：难过表情
+    // 设置难过表情
+    display->SetEmotion("sad");
     
-    // 播放难过音频 - 使用占位符，实际音频需要根据资源文件调整
-    // audio_service_.PlaySound("sad_sound");  // 占位符：难过音频
-    ESP_LOGI(TAG, "Sad emotion set (placeholder: actual resource needed)");
+    // 播放猴子难过音频
+    audio_service_.PlaySound(Lang::Sounds::OGG_MONKEY_SAD);
+    ESP_LOGI(TAG, "Sad emotion set with monkey sad sound");
 }
 
 // ==================== 触摸片相关事件处理函数 ====================
@@ -1278,6 +1284,14 @@ void Application::TriggerButtonLongPress() {
 
 // 按键单击事件处理：打断或开始聆听（清除之前的聆听内容）
 void Application::HandleButtonClickEvent() {
+    // 软件消抖：检查距离上次单击事件的时间间隔
+    int64_t now = esp_timer_get_time();
+    if (now - last_btn_click_time_ < BTN_DEBOUNCE_US) {
+        ESP_LOGD(TAG, "HandleButtonClickEvent: Debounced (interval: %lld us)", now - last_btn_click_time_);
+        return;
+    }
+    last_btn_click_time_ = now;
+    
     ESP_LOGI(TAG, "HandleButtonClickEvent: Button clicked, delegating to HandleToggleChatEvent");
     // 直接调用已经正常工作的 HandleToggleChatEvent，保证行为一致
     HandleToggleChatEvent();
@@ -1285,6 +1299,14 @@ void Application::HandleButtonClickEvent() {
 
 // 按键长按事件处理：进入配网模式或切换网络类型
 void Application::HandleButtonLongPressEvent() {
+    // 软件消抖：检查距离上次长按事件的时间间隔
+    int64_t now = esp_timer_get_time();
+    if (now - last_btn_long_press_time_ < BTN_DEBOUNCE_US) {
+        ESP_LOGD(TAG, "HandleButtonLongPressEvent: Debounced (interval: %lld us)", now - last_btn_long_press_time_);
+        return;
+    }
+    last_btn_long_press_time_ = now;
+    
     ESP_LOGI(TAG, "HandleButtonLongPressEvent: Button long pressed (3s)");
     auto state = GetDeviceState();
     auto& board = Board::GetInstance();

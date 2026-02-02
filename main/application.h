@@ -226,6 +226,11 @@ private:
     bool tts_starting_ = false;  // Flag to indicate TTS is about to start, allowing early audio packet reception
     int clock_ticks_ = 0;
     TaskHandle_t activation_task_handle_ = nullptr;
+    
+    // IO46 按键软件消抖相关
+    int64_t last_btn_click_time_ = 0;       // 上次单击事件时间戳（微秒）
+    int64_t last_btn_long_press_time_ = 0;  // 上次长按事件时间戳（微秒）
+    static constexpr int64_t BTN_DEBOUNCE_US = 300000;  // 按键消抖时间 300ms（微秒）
 
 
     // Event handlers

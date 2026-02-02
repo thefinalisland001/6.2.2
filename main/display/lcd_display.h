@@ -82,7 +82,7 @@ public:
                    bool mirror_x, bool mirror_y, bool swap_xy);
 };
 
-// Dual Screen Display (SPIË«ÆÁÇı¶¯)
+// Dual Screen Display (SPIÃ‹Â«Ã†ÃÃ‡Ã½Â¶Â¯)
 class DualScreenDisplay : public LcdDisplay {
 public:
     DualScreenDisplay(esp_lcd_panel_io_handle_t panel_io1, esp_lcd_panel_handle_t panel1,
