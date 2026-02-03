@@ -74,7 +74,7 @@
 #define DISPLAY_HEIGHT  128
 // 显示翻转
 #define DISPLAY_MIRROR_X false
-#define DISPLAY_MIRROR_Y true
+#define DISPLAY_MIRROR_Y false
 #define DISPLAY_SWAP_XY false
 // 默认颜色倒转
 #define DISPLAY_INVERT_COLOR    true
@@ -82,10 +82,10 @@
 // #define DISPLAY_RGB_ORDER  LCD_RGB_ENDIAN_BGR
 // 偏移量
 #define DISPLAY_OFFSET_X  0
-#define DISPLAY_OFFSET_Y  13
+#define DISPLAY_OFFSET_Y  0
 // 背光亮度控制
 #define DISPLAY_BACKLIGHT_OUTPUT_INVERT true
-#define DISPLAY_BACKLIGHT_PIN GPIO_NUM_NC
+#define DISPLAY_BACKLIGHT_PIN GPIO_NUM_NC 
 #define DISPLAY_SPI_SCLK_HZ     (40 * 1000 * 1000)
 
 #endif // _BOARD_CONFIG_H_

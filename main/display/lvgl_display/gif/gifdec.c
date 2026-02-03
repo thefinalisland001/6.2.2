@@ -4,8 +4,31 @@
 #include <string.h>
 #include <stdbool.h>
 #include <esp_log.h>
+#include <esp_heap_caps.h>
 
 #define TAG "GIF"
+
+// 优先使用 PSRAM 分配 GIF 内存，减轻内部 RAM 压力
+static void* gif_malloc(size_t size) {
+    // 首先尝试在 PSRAM 中分配
+    void* ptr = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (ptr == NULL) {
+        // 如果 PSRAM 不可用或分配失败，回退到普通内存
+        ESP_LOGW(TAG, "PSRAM alloc failed for %zu bytes, falling back to internal RAM", size);
+        ptr = lv_malloc(size);
+    } else {
+        ESP_LOGD(TAG, "Allocated %zu bytes in PSRAM", size);
+    }
+    return ptr;
+}
+
+static void gif_free(void* ptr) {
+    if (ptr) {
+        // 使用 lv_free 释放内存，它内部会正确处理 PSRAM 和内部 RAM
+        // 因为 ESP-IDF 的堆管理器可以追踪内存来源
+        lv_free(ptr);
+    }
+}
 
 #define MIN(A, B) ((A) < (B) ? (A) : (B))
 #define MAX(A, B) ((A) > (B) ? (A) : (B))
@@ -121,13 +144,15 @@ static gd_GIF * gif_open(gd_GIF * gif_base)
         ESP_LOGW(TAG, "Image dimensions are too large");
         goto fail;
     } 
-    gif = lv_malloc(sizeof(gd_GIF) + 5 * width * height + LZW_CACHE_SIZE);
+    // 使用 PSRAM 分配 GIF 内存
+    gif = gif_malloc(sizeof(gd_GIF) + 5 * width * height + LZW_CACHE_SIZE);
 #else
     if(0 == (INT_MAX - sizeof(gd_GIF)) / width / height / 5){
         ESP_LOGW(TAG, "Image dimensions are too large");
         goto fail;
     } 
-    gif = lv_malloc(sizeof(gd_GIF) + 5 * width * height);
+    // 使用 PSRAM 分配 GIF 内存
+    gif = gif_malloc(sizeof(gd_GIF) + 5 * width * height);
 #endif
     if(!gif) goto fail;
     memcpy(gif, gif_base, sizeof(gd_GIF));
@@ -766,7 +791,8 @@ void
 gd_close_gif(gd_GIF * gif)
 {
     f_gif_close(gif);
-    lv_free(gif);
+    // 使用对应的释放函数
+    gif_free(gif);
 }
 
 static bool f_gif_open(gd_GIF * gif, const void * path, bool is_file)

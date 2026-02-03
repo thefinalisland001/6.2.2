@@ -191,7 +191,7 @@ void Application::Run() {
         // 触摸片相关事件位
         MAIN_EVENT_EMOTION_RESTORE |
         MAIN_EVENT_EMOTION_SAD |
-        MAIN_EVENT_TOUCH_TIMEOUT |
+
         MAIN_EVENT_TOUCH_DETECTED |
         MAIN_EVENT_BUTTON_PRESSED |
         // IO46 按键相关事件位
@@ -291,9 +291,7 @@ void Application::Run() {
             HandleEmotionSadEvent();
         }
 
-        if (bits & MAIN_EVENT_TOUCH_TIMEOUT) {
-            HandleTouchTimeoutEvent();
-        }
+
 
         if (bits & MAIN_EVENT_TOUCH_DETECTED) {
             HandleTouchDetectedEvent();
@@ -454,7 +452,7 @@ void Application::CheckAssetsVersion() {
     // Apply assets
     assets.Apply();
     display->SetChatMessage("system", "");
-    display->SetEmotion("microchip_ai");
+    display->SetEmotion("calm");
 }
 
 void Application::CheckNewVersion() {
@@ -723,7 +721,7 @@ void Application::DismissAlert() {
     if (GetDeviceState() == kDeviceStateIdle) {
         auto display = Board::GetInstance().GetDisplay();
         display->SetStatus(Lang::Strings::STANDBY);
-        display->SetEmotion("neutral");
+        display->SetEmotion("calm");
         display->SetChatMessage("system", "");
     }
 }
@@ -891,18 +889,18 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateUnknown:
         case kDeviceStateIdle:
             display->SetStatus(Lang::Strings::STANDBY);
-            display->SetEmotion("neutral");
+            display->SetEmotion("calm");
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(true);
             break;
         case kDeviceStateConnecting:
             display->SetStatus(Lang::Strings::CONNECTING);
-            display->SetEmotion("neutral");
+            display->SetEmotion("calm");
             display->SetChatMessage("system", "");
             break;
         case kDeviceStateListening:
             display->SetStatus(Lang::Strings::LISTENING);
-            display->SetEmotion("neutral");
+            display->SetEmotion("calm");
 
             // Make sure the audio processor is running
             if (!audio_service_.IsAudioProcessorRunning()) {
@@ -1171,9 +1169,7 @@ void Application::TriggerEmotionSad() {
     xEventGroupSetBits(event_group_, MAIN_EVENT_EMOTION_SAD);
 }
 
-void Application::TriggerTouchTimeout() {
-    xEventGroupSetBits(event_group_, MAIN_EVENT_TOUCH_TIMEOUT);
-}
+
 
 void Application::TriggerTouchDetected() {
     xEventGroupSetBits(event_group_, MAIN_EVENT_TOUCH_DETECTED);
@@ -1189,7 +1185,7 @@ void Application::SetFunnyEmotion() {
     auto display = Board::GetInstance().GetDisplay();
     
     // 设置搞怪表情
-    display->SetEmotion("anger");
+    display->SetEmotion("naughty");
     
     // 随机播放猴子疑惑或猴子搞怪音频
     if (esp_random() % 2 == 0) {
@@ -1220,7 +1216,7 @@ void Application::RestoreDefaultEmotion() {
     auto display = Board::GetInstance().GetDisplay();
     
     // 恢复默认表情
-    display->SetEmotion("neutral");
+    display->SetEmotion("calm");
     ESP_LOGI(TAG, "Default emotion restored");
 }
 
@@ -1251,12 +1247,7 @@ void Application::HandleEmotionSadEvent() {
     SetSadEmotion();
 }
 
-// 连续触摸超时事件处理
-void Application::HandleTouchTimeoutEvent() {
-    ESP_LOGI(TAG, "HandleTouchTimeoutEvent: Resetting multiple touch flag");
-    // 重置多次触摸标志位
-    TouchButton::SetMultipleTouchFlag(false);
-}
+
 
 // 触摸检测事件处理
 void Application::HandleTouchDetectedEvent() {

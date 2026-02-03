@@ -72,55 +72,17 @@ void DualEyeDisplay::SetupFullScreenGif() {
 }
 
 void DualEyeDisplay::InitializeEyeEmojis() {
-    ESP_LOGI(TAG, "初始化双眼 GIF 表情 - 使用不同心情的眼睛动画");
+    ESP_LOGI(TAG, "初始化双眼 GIF 表情 - 4 种表情");
     
     auto gif_emoji_collection = std::make_shared<EmojiCollection>();
     
-    // 中性/平静类表情 - 使用 monkey_eye_calm
-    gif_emoji_collection->AddEmoji("staticstate", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    gif_emoji_collection->AddEmoji("neutral", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    gif_emoji_collection->AddEmoji("relaxed", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    gif_emoji_collection->AddEmoji("sleepy", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    gif_emoji_collection->AddEmoji("idle", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    
-    // 积极/开心类表情 - 使用 monkey_eye_happy (笑眼)
+    // 4 种表情一对一映射
+    gif_emoji_collection->AddEmoji("calm", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
     gif_emoji_collection->AddEmoji("happy", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-    gif_emoji_collection->AddEmoji("laughing", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-    gif_emoji_collection->AddEmoji("funny", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-    gif_emoji_collection->AddEmoji("loving", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-    gif_emoji_collection->AddEmoji("confident", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-    gif_emoji_collection->AddEmoji("winking", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-    gif_emoji_collection->AddEmoji("cool", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-    gif_emoji_collection->AddEmoji("delicious", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-    gif_emoji_collection->AddEmoji("kissy", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-    gif_emoji_collection->AddEmoji("silly", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-    gif_emoji_collection->AddEmoji("good", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-    gif_emoji_collection->AddEmoji("ok", new LvglRawImage((void*)monkey_eye_happy_left.data, monkey_eye_happy_left.data_size));
-
-    // 悲伤类表情 - 使用 monkey_eye_sad (难过眼)
+    gif_emoji_collection->AddEmoji("naughty", new LvglRawImage((void*)monkey_eye_naughty_left.data, monkey_eye_naughty_left.data_size));
     gif_emoji_collection->AddEmoji("sad", new LvglRawImage((void*)monkey_eye_sad_left.data, monkey_eye_sad_left.data_size));
-    gif_emoji_collection->AddEmoji("crying", new LvglRawImage((void*)monkey_eye_sad_left.data, monkey_eye_sad_left.data_size));
     
-    // 愤怒/搞怪类表情 - 使用 monkey_eye_calm (可以后续替换为专门的愤怒眼)
-    gif_emoji_collection->AddEmoji("anger", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    gif_emoji_collection->AddEmoji("angry", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    
-    // 惊讶类表情 - 使用 monkey_eye_calm
-    gif_emoji_collection->AddEmoji("scare", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    gif_emoji_collection->AddEmoji("surprised", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    gif_emoji_collection->AddEmoji("shocked", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    
-    // 思考/困惑类表情 - 使用 monkey_eye_calm
-    gif_emoji_collection->AddEmoji("buxue", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    gif_emoji_collection->AddEmoji("thinking", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    gif_emoji_collection->AddEmoji("confused", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    gif_emoji_collection->AddEmoji("embarrassed", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-
-    // 默认/启动图标映射 - 使用 monkey_eye_calm
-    gif_emoji_collection->AddEmoji("microchip_ai", new LvglRawImage((void*)monkey_eye_calm_left.data, monkey_eye_calm_left.data_size));
-    ESP_LOGI(TAG, "Added emojis: calm for neutral/default, happy for positive, sad for negative");
-
-
+    ESP_LOGI(TAG, "Added 4 emojis: calm, happy, naughty, sad");
     
     // 将 GIF 表情集合添加到主题中
     auto& theme_manager = LvglThemeManager::GetInstance();
@@ -134,8 +96,8 @@ void DualEyeDisplay::InitializeEyeEmojis() {
         dark_theme->set_emoji_collection(gif_emoji_collection);
     }
     
-    // 设置默认表情为 monkey_eye_calm (眼睛动画)
-    SetEmotion("staticstate");
+    // 设置默认表情为 calm
+    SetEmotion("calm");
     
     ESP_LOGI(TAG, "双眼 GIF 表情初始化完成");
 }
