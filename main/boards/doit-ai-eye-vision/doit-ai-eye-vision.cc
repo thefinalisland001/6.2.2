@@ -318,6 +318,8 @@ private:
         // 0.99寸 128x128 屏幕不需要偏移（硬件已居中）
         esp_lcd_panel_set_gap(lcd_panel2, 0, 0);
         esp_lcd_panel_invert_color(lcd_panel2, true);
+        // 水平镜像，实现双眼对称显示（左眼正常，右眼镜像）
+        esp_lcd_panel_mirror(lcd_panel2, true, false);
         esp_lcd_panel_disp_on_off(lcd_panel2, true);
     }
 
