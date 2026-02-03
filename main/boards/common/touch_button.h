@@ -8,7 +8,7 @@
 
 // 定时器时间配置（单位：微秒）
 #define TIM1_TIMEOUT_US     (5 * 1000 * 1000)     // Tim1: 5秒 - 表情持续时间
-#define TIM2_TIMEOUT_US     (30 * 1000 * 1000)    // Tim2: 30秒 - 表情结束后等待时间
+#define TIM2_TIMEOUT_US     (90 * 1000 * 1000)    // Tim2: 90秒 - 表情结束后等待时间
 
 // 长触摸阈值（单位：毫秒）
 #define LONG_TOUCH_THRESHOLD_MS  1000             // 长触摸阈值: 1秒

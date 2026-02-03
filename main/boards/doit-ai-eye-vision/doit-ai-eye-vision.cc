@@ -6,6 +6,7 @@
 #include "config.h"
 #include "boards/common/touch_button.h"
 #include "boards/common/adc_battery_monitor.h"
+#include "assets/lang_config.h"
 
 #include <esp_log.h>
 #include <esp_lcd_panel_vendor.h>
@@ -29,6 +30,8 @@ private:
     Button boot_button_;
     Display* display_ = nullptr;
     AdcBatteryMonitor* battery_monitor_ = nullptr;
+    esp_timer_handle_t battery_check_timer_ = nullptr;
+    bool low_battery_warned_ = false;  // 防止重复播放
 
     std::unique_ptr<TouchButton> touch_button_;
 
@@ -204,6 +207,40 @@ private:
         ESP_LOGI(TAG, "电池电量: %d%%", battery_level);
         ESP_LOGI(TAG, "充电状态: %s", is_charging ? "正在充电" : "未充电/放电中");
         ESP_LOGI(TAG, "=================================================");
+        
+        // 创建低电量检测定时器（每 60 秒检查一次）
+        esp_timer_create_args_t timer_args = {
+            .callback = [](void* arg) {
+                auto* board = static_cast<DoitAiEyeVisionBoard*>(arg);
+                board->CheckBatteryLevel();
+            },
+            .arg = this,
+            .dispatch_method = ESP_TIMER_TASK,
+            .name = "battery_check",
+            .skip_unhandled_events = true,
+        };
+        esp_timer_create(&timer_args, &battery_check_timer_);
+        esp_timer_start_periodic(battery_check_timer_, 60 * 1000 * 1000);  // 60秒
+        ESP_LOGI(TAG, "低电量检测定时器已启动（每60秒）");
+    }
+    
+    void CheckBatteryLevel() {
+        if (battery_monitor_ == nullptr) return;
+        
+        uint8_t level = battery_monitor_->GetBatteryLevel();
+        bool is_charging = battery_monitor_->IsCharging();
+        
+        // 电量低于 20% 且未充电时播放提示音
+        if (level < 20 && !is_charging && !low_battery_warned_) {
+            ESP_LOGW(TAG, "电量过低: %d%%, 播放提示音", level);
+            Application::GetInstance().PlaySound(Lang::Sounds::OGG_POWER_LOW);
+            low_battery_warned_ = true;
+        }
+        
+        // 电量恢复时重置警告标志
+        if (level >= 25 || is_charging) {
+            low_battery_warned_ = false;
+        }
     }
 
     void InitializeButtons() {

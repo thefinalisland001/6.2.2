@@ -161,7 +161,7 @@ void Application::Initialize() {
                 display->SetChatMessage("system", Lang::Strings::DETECTING_MODULE);
                 break;
             case NetworkEvent::ModemErrorTimeout:
-                display->SetStatus(Lang::Strings::REGISTERING_NETWORK);
+                Alert(Lang::Strings::ERROR, Lang::Strings::REGISTERING_NETWORK, "triangle_exclamation", Lang::Sounds::OGG_ERR_4G);
                 break;
         }
     });
@@ -551,6 +551,7 @@ void Application::InitializeProtocol() {
     });
 
     protocol_->OnNetworkError([this](const std::string& message) {
+        PlaySound(Lang::Sounds::OGG_DIALOGUE_ERR);
         last_error_message_ = message;
         xEventGroupSetBits(event_group_, MAIN_EVENT_ERROR);
     });
@@ -901,6 +902,7 @@ void Application::HandleStateChangedEvent() {
         case kDeviceStateListening:
             display->SetStatus(Lang::Strings::LISTENING);
             display->SetEmotion("calm");
+            TouchButton::StopTim2();  // 对话中停止难过表情定时器
 
             // Make sure the audio processor is running
             if (!audio_service_.IsAudioProcessorRunning()) {
@@ -918,6 +920,7 @@ void Application::HandleStateChangedEvent() {
             break;
         case kDeviceStateSpeaking:
             display->SetStatus(Lang::Strings::SPEAKING);
+            TouchButton::StopTim2();  // 对话中停止难过表情定时器
 
             if (listening_mode_ != kListeningModeRealtime) {
                 audio_service_.EnableVoiceProcessing(false);
