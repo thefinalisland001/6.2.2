@@ -136,8 +136,9 @@ private:
                 adc_cali_raw_to_voltage(cali_handle, adc_raw, &voltage_mv);
             }
             
-            // 计算实际电池电压 (使用 1:1 分压比 = 0.5)
-            float battery_voltage = (float)voltage_mv / 1000.0f / 0.5f;
+            // 计算实际电池电压 (使用 4.7k:9.1k 分压比)
+            // V_bat = V_adc * (4700 + 9100) / 9100 ≈ V_adc * 1.5165
+            float battery_voltage = (float)voltage_mv / 1000.0f * 13800.0f / 9100.0f;
             
             ESP_LOGI(TAG, "第 %d 次: 原始值=%d, 采样电压=%dmV, 电池电压=%.3fV", 
                      i + 1, adc_raw, voltage_mv, battery_voltage);
@@ -150,7 +151,7 @@ private:
         // 打印平均值
         float avg_raw = total_raw / 5.0f;
         float avg_mv = total_mv / 5.0f;
-        float avg_battery_v = avg_mv / 1000.0f / 0.5f;
+        float avg_battery_v = avg_mv / 1000.0f * 13800.0f / 9100.0f;
         
         ESP_LOGI(TAG, "-------------------------------------------");
         ESP_LOGI(TAG, "平均值: 原始值=%.1f, 采样电压=%.1fmV, 电池电压=%.3fV", 
@@ -192,8 +193,8 @@ private:
         DebugBatteryAdc();
         
         // Initialize battery ADC monitor (IO9 = ADC1_CHANNEL_8)
-        // Using 1:1 voltage divider (both resistors same value based on schematic with GS8331-TR op-amp buffer)
-        battery_monitor_ = new AdcBatteryMonitor(BATTERY_ADC_UNIT, BATTERY_ADC_CHANNEL, 100000, 100000, GPIO_NUM_NC);
+        // Using 4.7k:9.1k voltage divider based on hardware schematic
+        battery_monitor_ = new AdcBatteryMonitor(BATTERY_ADC_UNIT, BATTERY_ADC_CHANNEL, 4700, 9100, GPIO_NUM_NC);
         ESP_LOGI(TAG, "Battery monitor initialized on GPIO%d", BATTERY_ADC_PIN);
         
         // 调试：测试 GPIO9 电量读取功能
