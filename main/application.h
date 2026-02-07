@@ -207,6 +207,8 @@ private:
     std::unique_ptr<Protocol> protocol_;
     EventGroupHandle_t event_group_ = nullptr;
     esp_timer_handle_t clock_timer_handle_ = nullptr;
+    esp_timer_handle_t hibernation_timer_ = nullptr;  // 4分钟 idle 后触发休眠提醒
+    static constexpr int HIBERNATION_TIMEOUT_US = 4 * 60 * 1000 * 1000;  // 4分钟（微秒）
     DeviceStateMachine state_machine_;
     ListeningMode listening_mode_ = kListeningModeAutoStop;
     AecMode aec_mode_ = kAecOff;

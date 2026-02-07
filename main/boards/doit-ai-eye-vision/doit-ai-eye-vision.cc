@@ -5,7 +5,7 @@
 #include "button.h"
 #include "config.h"
 #include "boards/common/touch_button.h"
-#include "boards/common/adc_battery_monitor.h"
+#include <adc_battery_estimation.h>
 #include "assets/lang_config.h"
 
 #include <esp_log.h>
@@ -29,9 +29,21 @@ private:
     i2c_master_bus_handle_t i2c_bus_ = nullptr;
     Button boot_button_;
     Display* display_ = nullptr;
-    AdcBatteryMonitor* battery_monitor_ = nullptr;
+    adc_battery_estimation_handle_t battery_handle_ = nullptr;
     esp_timer_handle_t battery_check_timer_ = nullptr;
     bool low_battery_warned_ = false;  // 防止重复播放
+    
+    // 自定义电压-电量映射表 (3.5V-4.2V 线性映射)
+    // 只需首尾两点，库会自动线性插值
+    // 计算公式: capacity = (voltage - 3.5) / (4.2 - 3.5) * 100
+    static constexpr battery_point_t custom_battery_points_[] = {
+        {4.20f, 100},  // 满电
+        {3.50f, 0},    // 空电
+    };
+    
+    // 休眠定时器（4分钟 idle 后触发）
+    esp_timer_handle_t hibernation_timer_ = nullptr;
+    static constexpr int HIBERNATION_TIMEOUT_MS = 4 * 60 * 1000;  // 4分钟
 
     std::unique_ptr<TouchButton> touch_button_;
 
@@ -195,18 +207,36 @@ private:
         // 先执行独立的 ADC 调试
         DebugBatteryAdc();
         
-        // Initialize battery ADC monitor (IO9 = ADC1_CHANNEL_8)
+        // 使用自定义 3.5V-4.2V 电压映射表初始化电池监控
         // Using 4.7k:9.1k voltage divider based on hardware schematic
-        battery_monitor_ = new AdcBatteryMonitor(BATTERY_ADC_UNIT, BATTERY_ADC_CHANNEL, 4700, 9100, GPIO_NUM_NC);
-        ESP_LOGI(TAG, "Battery monitor initialized on GPIO%d", BATTERY_ADC_PIN);
+        adc_battery_estimation_t battery_cfg = {
+            .internal = {
+                .adc_unit = BATTERY_ADC_UNIT,
+                .adc_bitwidth = ADC_BITWIDTH_DEFAULT,
+                .adc_atten = ADC_ATTEN_DB_12,
+            },
+            .adc_channel = BATTERY_ADC_CHANNEL,
+            .upper_resistor = 4700,
+            .lower_resistor = 9100,
+            .battery_points = custom_battery_points_,
+            .battery_points_count = sizeof(custom_battery_points_) / sizeof(custom_battery_points_[0]),
+            .charging_detect_cb = nullptr,
+            .charging_detect_user_data = nullptr,
+        };
+        battery_handle_ = adc_battery_estimation_create(&battery_cfg);
+        ESP_LOGI(TAG, "Battery monitor initialized on GPIO%d (3.5V-4.2V range)", BATTERY_ADC_PIN);
         
-        // 调试：测试 GPIO9 电量读取功能
-        uint8_t battery_level = battery_monitor_->GetBatteryLevel();
-        bool is_charging = battery_monitor_->IsCharging();
-        ESP_LOGI(TAG, "========== AdcBatteryMonitor 读取结果 ==========");
-        ESP_LOGI(TAG, "电池电量: %d%%", battery_level);
-        ESP_LOGI(TAG, "充电状态: %s", is_charging ? "正在充电" : "未充电/放电中");
-        ESP_LOGI(TAG, "=================================================");
+        // 调试：测试电量读取功能
+        float battery_capacity = 0;
+        esp_err_t err = adc_battery_estimation_get_capacity(battery_handle_, &battery_capacity);
+        ESP_LOGI(TAG, "========== 电池监控读取结果 ==========");
+        if (err == ESP_OK) {
+            ESP_LOGI(TAG, "电池电量: %.1f%%", battery_capacity);
+        } else {
+            ESP_LOGE(TAG, "电量读取失败: %s", esp_err_to_name(err));
+        }
+        ESP_LOGI(TAG, "电压范围: 3.5V (0%%) - 4.2V (100%%)");
+        ESP_LOGI(TAG, "========================================");
         
         // 创建低电量检测定时器（每 60 秒检查一次）
         esp_timer_create_args_t timer_args = {
@@ -225,22 +255,61 @@ private:
     }
     
     void CheckBatteryLevel() {
-        if (battery_monitor_ == nullptr) return;
+        if (battery_handle_ == nullptr) return;
         
-        uint8_t level = battery_monitor_->GetBatteryLevel();
-        bool is_charging = battery_monitor_->IsCharging();
+        float capacity = 0;
+        esp_err_t err = adc_battery_estimation_get_capacity(battery_handle_, &capacity);
+        if (err != ESP_OK) return;
         
-        // 电量低于 20% 且未充电时播放提示音
-        if (level < 20 && !is_charging && !low_battery_warned_) {
+        uint8_t level = (uint8_t)capacity;
+        
+        // 电量低于 20% 时播放提示音
+        if (level < 20 && !low_battery_warned_) {
             ESP_LOGW(TAG, "电量过低: %d%%, 播放提示音", level);
             Application::GetInstance().PlaySound(Lang::Sounds::OGG_POWER_LOW);
             low_battery_warned_ = true;
         }
         
         // 电量恢复时重置警告标志
-        if (level >= 25 || is_charging) {
+        if (level >= 25) {
             low_battery_warned_ = false;
         }
+    }
+    
+    void InitializeHibernationTimer() {
+        esp_timer_create_args_t timer_args = {
+            .callback = [](void* arg) {
+                auto* board = static_cast<DoitAiEyeVisionBoard*>(arg);
+                board->TriggerHibernation();
+            },
+            .arg = this,
+            .dispatch_method = ESP_TIMER_TASK,
+            .name = "hibernation",
+            .skip_unhandled_events = true,
+        };
+        esp_timer_create(&timer_args, &hibernation_timer_);
+        ESP_LOGI(TAG, "休眠定时器已创建（4分钟超时）");
+    }
+    
+    void StartHibernationTimer() {
+        if (hibernation_timer_ != nullptr) {
+            esp_timer_stop(hibernation_timer_);
+            esp_timer_start_once(hibernation_timer_, HIBERNATION_TIMEOUT_MS * 1000);  // 转换为微秒
+            ESP_LOGI(TAG, "休眠定时器已启动（4分钟后触发）");
+        }
+    }
+    
+    void StopHibernationTimer() {
+        if (hibernation_timer_ != nullptr) {
+            esp_timer_stop(hibernation_timer_);
+            ESP_LOGI(TAG, "休眠定时器已停止");
+        }
+    }
+    
+    void TriggerHibernation() {
+        ESP_LOGW(TAG, "4分钟 idle 超时，播放休眠提醒");
+        Application::GetInstance().PlaySound(Lang::Sounds::OGG_HIBERNATION);
+        // TODO: 可在此添加实际休眠/深度睡眠逻辑
     }
 
     void InitializeButtons() {
@@ -402,6 +471,7 @@ public:
         InitializeI2c();
         InitializeButtons();
         InitializeBatteryMonitor();
+        InitializeHibernationTimer();
         lcd_mutex_init();
         InitializeDualScreenEye();
         // ESP_LOGW(TAG, "Dual screen initialization disabled due to pin conflict with Audio");

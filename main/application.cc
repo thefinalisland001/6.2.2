@@ -50,6 +50,20 @@ Application::Application() {
         .skip_unhandled_events = true
     };
     esp_timer_create(&clock_timer_args, &clock_timer_handle_);
+    
+    // 休眠定时器（4分钟 idle 后触发）
+    esp_timer_create_args_t hibernation_timer_args = {
+        .callback = [](void* arg) {
+            Application* app = (Application*)arg;
+            ESP_LOGW(TAG, "4分钟 idle 超时，播放休眠提醒");
+            app->audio_service_.PlaySound(Lang::Sounds::OGG_HIBERNATION);
+        },
+        .arg = this,
+        .dispatch_method = ESP_TIMER_TASK,
+        .name = "hibernation",
+        .skip_unhandled_events = true
+    };
+    esp_timer_create(&hibernation_timer_args, &hibernation_timer_);
 }
 
 Application::~Application() {
@@ -893,13 +907,21 @@ void Application::HandleStateChangedEvent() {
             display->SetEmotion("calm");
             audio_service_.EnableVoiceProcessing(false);
             audio_service_.EnableWakeWordDetection(true);
+            audio_service_.PlaySound(Lang::Sounds::OGG_IDLE_STATUS);
+            // 启动 4 分钟休眠定时器
+            esp_timer_stop(hibernation_timer_);
+            esp_timer_start_once(hibernation_timer_, HIBERNATION_TIMEOUT_US);
+            ESP_LOGI(TAG, "休眠定时器已启动（4分钟后触发）");
             break;
         case kDeviceStateConnecting:
+            // 停止休眠定时器
+            esp_timer_stop(hibernation_timer_);
             display->SetStatus(Lang::Strings::CONNECTING);
             display->SetEmotion("calm");
             display->SetChatMessage("system", "");
             break;
         case kDeviceStateListening:
+            esp_timer_stop(hibernation_timer_);  // 停止休眠定时器
             display->SetStatus(Lang::Strings::LISTENING);
             display->SetEmotion("calm");
             TouchButton::StopTim2();  // 对话中停止难过表情定时器
@@ -919,7 +941,9 @@ void Application::HandleStateChangedEvent() {
             }
             break;
         case kDeviceStateSpeaking:
+            esp_timer_stop(hibernation_timer_);  // 停止休眠定时器
             display->SetStatus(Lang::Strings::SPEAKING);
+            display->SetEmotion("calm");
             TouchButton::StopTim2();  // 对话中停止难过表情定时器
 
             if (listening_mode_ != kListeningModeRealtime) {
@@ -1184,6 +1208,13 @@ void Application::TriggerButtonPressed() {
 
 // 设置搞怪表情和播放音频（单次触摸随机播放疑惑或搞怪）
 void Application::SetFunnyEmotion() {
+    // 对话中不切换触摸表情
+    auto state = GetDeviceState();
+    if (state == kDeviceStateListening || state == kDeviceStateSpeaking) {
+        ESP_LOGI(TAG, "Skip SetFunnyEmotion: device is in dialogue state");
+        return;
+    }
+    
     ESP_LOGI(TAG, "Setting funny emotion (single touch)");
     auto display = Board::GetInstance().GetDisplay();
     
@@ -1202,6 +1233,13 @@ void Application::SetFunnyEmotion() {
 
 // 设置开心表情和播放音频
 void Application::SetHappyEmotion() {
+    // 对话中不切换触摸表情
+    auto state = GetDeviceState();
+    if (state == kDeviceStateListening || state == kDeviceStateSpeaking) {
+        ESP_LOGI(TAG, "Skip SetHappyEmotion: device is in dialogue state");
+        return;
+    }
+    
     ESP_LOGI(TAG, "Setting happy emotion (multiple touch)");
     auto display = Board::GetInstance().GetDisplay();
     
