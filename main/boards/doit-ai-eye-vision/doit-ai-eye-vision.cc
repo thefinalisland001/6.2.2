@@ -345,6 +345,24 @@ private:
         ESP_LOGI(TAG, "Button initialized on GPIO%d (pull-up, active low)", BOOT_BUTTON_GPIO);
     }
 
+    void DelayDisplayStartupForPowerStabilize() {
+#if GC9A01_LCD_POWER_STABILIZE_DELAY_MS > 0
+        gpio_config_t reset_cfg = {
+            .pin_bit_mask = (1ULL << GC9A01_SPI1_LCD_GPIO_RST) | (1ULL << GC9A01_SPI2_LCD_GPIO_RST),
+            .mode = GPIO_MODE_OUTPUT,
+            .pull_up_en = GPIO_PULLUP_DISABLE,
+            .pull_down_en = GPIO_PULLDOWN_DISABLE,
+            .intr_type = GPIO_INTR_DISABLE,
+        };
+        ESP_ERROR_CHECK(gpio_config(&reset_cfg));
+        gpio_set_level(GC9A01_SPI1_LCD_GPIO_RST, 0);
+        gpio_set_level(GC9A01_SPI2_LCD_GPIO_RST, 0);
+        ESP_LOGI(TAG, "Hold LCD reset low for %d ms while power stabilizes",
+            GC9A01_LCD_POWER_STABILIZE_DELAY_MS);
+        vTaskDelay(pdMS_TO_TICKS(GC9A01_LCD_POWER_STABILIZE_DELAY_MS));
+#endif
+    }
+
     // GC9A01-SPI1��ʼ��-������ʾС��
     void InitializeSpiEye1() {
         const spi_bus_config_t buscfg = {       
@@ -482,6 +500,7 @@ public:
         InitializeBatteryMonitor();
         InitializeHibernationTimer();
         lcd_mutex_init();
+        DelayDisplayStartupForPowerStabilize();
         InitializeDualScreenEye();
         // ESP_LOGW(TAG, "Dual screen initialization disabled due to pin conflict with Audio");
         
