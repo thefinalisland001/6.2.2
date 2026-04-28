@@ -723,6 +723,21 @@ endif()
 
 file(GLOB COMMON_SOUNDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/common/*.ogg)
 
+set(LANG_SOUND_NAMES "")
+foreach(SOUND_FILE ${LANG_SOUNDS})
+    get_filename_component(FILENAME ${SOUND_FILE} NAME)
+    list(APPEND LANG_SOUND_NAMES ${FILENAME})
+endforeach()
+
+set(FILTERED_COMMON_SOUNDS "")
+foreach(SOUND_FILE ${COMMON_SOUNDS})
+    get_filename_component(FILENAME ${SOUND_FILE} NAME)
+    if(NOT FILENAME IN_LIST LANG_SOUND_NAMES)
+        list(APPEND FILTERED_COMMON_SOUNDS ${SOUND_FILE})
+    endif()
+endforeach()
+set(COMMON_SOUNDS ${FILTERED_COMMON_SOUNDS})
+
 # If target chip is ESP32, exclude specific files to avoid build errors
 if(CONFIG_IDF_TARGET_ESP32)
     list(REMOVE_ITEM SOURCES "audio/codecs/box_audio_codec.cc"
