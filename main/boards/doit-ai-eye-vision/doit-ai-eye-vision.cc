@@ -20,6 +20,7 @@
 #include <esp_adc/adc_oneshot.h>
 #include <esp_adc/adc_cali.h>
 #include <esp_adc/adc_cali_scheme.h>
+#include <vector>
 
 #define TAG "DoitAiEyeVision"
 
@@ -363,6 +364,31 @@ private:
 #endif
     }
 
+    void ClearPanelToBlack(esp_lcd_panel_handle_t panel) {
+        if (panel == nullptr) {
+            return;
+        }
+
+        std::vector<uint16_t> buffer(DISPLAY_WIDTH, 0x0000);
+        for (int y = 0; y < DISPLAY_HEIGHT; ++y) {
+            ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, y, DISPLAY_WIDTH, y + 1, buffer.data()));
+        }
+    }
+
+    void ClearDisplaysToBlack() {
+        ClearPanelToBlack(lcd_panel1);
+        ClearPanelToBlack(lcd_panel2);
+    }
+
+    void SetDisplaysOn(bool on) {
+        if (lcd_panel1 != nullptr) {
+            ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(lcd_panel1, on));
+        }
+        if (lcd_panel2 != nullptr) {
+            ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(lcd_panel2, on));
+        }
+    }
+
     // GC9A01-SPI1��ʼ��-������ʾС��
     void InitializeSpiEye1() {
         const spi_bus_config_t buscfg = {       
@@ -406,7 +432,7 @@ private:
         // 0.99寸 128x128 屏幕不需要偏移（硬件已居中）
         esp_lcd_panel_set_gap(lcd_panel1, 0, 0);
         esp_lcd_panel_invert_color(lcd_panel1, true);
-        esp_lcd_panel_disp_on_off(lcd_panel1, true);
+        esp_lcd_panel_disp_on_off(lcd_panel1, false);
     }
 
     // GC9A01-SPI2��ʼ��-������ʾħ��
@@ -453,7 +479,7 @@ private:
         esp_lcd_panel_invert_color(lcd_panel2, true);
         // 水平镜像，实现双眼对称显示（左眼正常，右眼镜像）
         esp_lcd_panel_mirror(lcd_panel2, true, false);
-        esp_lcd_panel_disp_on_off(lcd_panel2, true);
+        esp_lcd_panel_disp_on_off(lcd_panel2, false);
     }
 
     // 初始化双屏
@@ -462,6 +488,7 @@ private:
         InitializeSpiEye2();
         InitializeGc9a01DisplayEye1();
         InitializeGc9a01DisplayEye2();
+        ClearDisplaysToBlack();
 
         // 创建双眼 GIF 显示对象（自动初始化 GIF 表情和全屏显示）
         display_ = new DualEyeDisplay(
@@ -470,6 +497,8 @@ private:
             DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
             DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY
         );
+        vTaskDelay(pdMS_TO_TICKS(120));
+        SetDisplaysOn(true);
     }
 
     void InitializeTouchButton() {
