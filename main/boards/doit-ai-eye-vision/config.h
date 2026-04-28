@@ -11,8 +11,8 @@
 #define ML307_RX_PIN            GPIO_NUM_12 // Connect to module TX
  
 /*==========ES8311 Audio Codec============ */
-#define AUDIO_INPUT_SAMPLE_RATE  16000
-#define AUDIO_OUTPUT_SAMPLE_RATE 16000
+#define AUDIO_INPUT_SAMPLE_RATE  24000
+#define AUDIO_OUTPUT_SAMPLE_RATE 24000
 
 // I2C pins for ES8311
 #define AUDIO_CODEC_I2C_SDA_PIN  GPIO_NUM_5
