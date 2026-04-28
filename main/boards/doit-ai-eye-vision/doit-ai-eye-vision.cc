@@ -32,6 +32,7 @@ private:
     adc_battery_estimation_handle_t battery_handle_ = nullptr;
     esp_timer_handle_t battery_check_timer_ = nullptr;
     bool low_battery_warned_ = false;  // 防止重复播放
+    bool low_battery_notice_pending_ = false;
     
     // 自定义电压-电量映射表 (3.5V-4.2V 线性映射)
     // 只需首尾两点，库会自动线性插值
@@ -263,16 +264,24 @@ private:
         
         uint8_t level = (uint8_t)capacity;
         
-        // 电量低于 20% 时播放提示音
-        if (level < 20 && !low_battery_warned_) {
-            ESP_LOGW(TAG, "电量过低: %d%%, 播放提示音", level);
-            Application::GetInstance().PlaySound(Lang::Sounds::OGG_POWER_LOW);
-            low_battery_warned_ = true;
+        if (level < 20) {
+            auto& app = Application::GetInstance();
+            if (!low_battery_warned_) {
+                ESP_LOGW(TAG, "电量过低: %d%%", level);
+                low_battery_warned_ = true;
+                low_battery_notice_pending_ = true;
+            }
+            if (low_battery_notice_pending_ && app.GetDeviceState() == kDeviceStateIdle) {
+                ESP_LOGW(TAG, "播放低电量提示音");
+                app.PlaySound(Lang::Sounds::OGG_POWER_LOW);
+                low_battery_notice_pending_ = false;
+            }
         }
         
         // 电量恢复时重置警告标志
         if (level >= 25) {
             low_battery_warned_ = false;
+            low_battery_notice_pending_ = false;
         }
     }
     
@@ -516,4 +525,3 @@ public:
 };
 
 DECLARE_BOARD(DoitAiEyeVisionBoard);
-
