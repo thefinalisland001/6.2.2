@@ -21,18 +21,43 @@
 
 // I2S pins for ES8311
 #define AUDIO_I2S_GPIO_MCLK     GPIO_NUM_17     // I2S_MCLK
-#define AUDIO_I2S_GPIO_BCLK     GPIO_NUM_16     // I2S_SCLK (Serial Clock)
-#define AUDIO_I2S_GPIO_WS       GPIO_NUM_7      // I2S_LRCK (Left/Right Clock)
-#define AUDIO_I2S_GPIO_DOUT     GPIO_NUM_6     // I2S_ASDOUT (Speaker Data Out)
-#define AUDIO_I2S_GPIO_DIN      GPIO_NUM_15      // I2S_DSDIN (Mic Data In)
+#define AUDIO_I2S_GPIO_BCLK     GPIO_NUM_16     // I2S_SCLK
+#define AUDIO_I2S_GPIO_WS       GPIO_NUM_7      // I2S_LRCK
+#define AUDIO_I2S_GPIO_DOUT     GPIO_NUM_6      // ES8311 I2S_DSDIN
+#define AUDIO_I2S_GPIO_DIN      GPIO_NUM_15     // ES8311 I2S_ASDOUT
 
-// PA (Power Amplifier) control pin
-#define AUDIO_CODEC_PA_PIN      GPIO_NUM_18
+// PA (Power Amplifier) control pin. The new ES8311 sheet does not expose a PA_EN GPIO.
+#define AUDIO_CODEC_PA_PIN      GPIO_NUM_NC
 
 /*==========Battery ADC============ */
 #define BATTERY_ADC_PIN         GPIO_NUM_9
 #define BATTERY_ADC_UNIT        ADC_UNIT_1
 #define BATTERY_ADC_CHANNEL     ADC_CHANNEL_8
+
+/*==========Camera============ */
+#define CAMERA_PIN_PWDN         GPIO_NUM_NC
+#define CAMERA_PIN_RESET        GPIO_NUM_NC
+#define CAMERA_PIN_XCLK         GPIO_NUM_47
+#define CAMERA_PIN_PCLK         GPIO_NUM_48
+#define CAMERA_PIN_VSYNC        GPIO_NUM_43
+#define CAMERA_PIN_HREF         GPIO_NUM_44
+#define CAMERA_PIN_SIOD         AUDIO_CODEC_I2C_SDA_PIN
+#define CAMERA_PIN_SIOC         AUDIO_CODEC_I2C_SCL_PIN
+#define CAMERA_PIN_D0           GPIO_NUM_8
+#define CAMERA_PIN_D1           GPIO_NUM_9
+#define CAMERA_PIN_D2           GPIO_NUM_13
+#define CAMERA_PIN_D3           GPIO_NUM_18
+#define CAMERA_PIN_D4           GPIO_NUM_21
+#define CAMERA_PIN_D5           GPIO_NUM_38
+#define CAMERA_PIN_D6           GPIO_NUM_39
+#define CAMERA_PIN_D7           GPIO_NUM_40
+#define CAMERA_XCLK_FREQ_HZ     (20000000)
+
+/*==========NFC (PN532 over I2C)============ */
+#define NFC_I2C_ADDR            (0x24)
+#define NFC_I2C_CLK_HZ          (100 * 1000)
+#define NFC_RESET_PIN           GPIO_NUM_NC
+#define NFC_IRQ_PIN             GPIO_NUM_NC
 
 /*==========双眼圆形LCD (0.99寸 128x128)============ */
 /* LCD size - 0.99寸圆形TFT LCD */

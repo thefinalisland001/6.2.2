@@ -5,10 +5,13 @@
 #include "button.h"
 #include "config.h"
 #include "boards/common/touch_button.h"
+#include "esp32_camera.h"
+#include "mcp_server.h"
 #include <adc_battery_estimation.h>
 #include "assets/lang_config.h"
 
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <esp_lcd_panel_vendor.h>
 #include <driver/gpio.h>
 #include <driver/spi_common.h>
@@ -21,8 +24,294 @@
 #include <esp_adc/adc_cali.h>
 #include <esp_adc/adc_cali_scheme.h>
 #include <vector>
+#include <string>
+#include <inttypes.h>
 
 #define TAG "DoitAiEyeVision"
+
+class Pn532Nfc {
+public:
+    struct TagInfo {
+        bool present = false;
+        uint16_t atqa = 0;
+        uint8_t sak = 0;
+        std::vector<uint8_t> uid;
+    };
+
+    Pn532Nfc(i2c_master_bus_handle_t i2c_bus, uint8_t addr, gpio_num_t reset_pin)
+        : reset_pin_(reset_pin) {
+        i2c_device_config_t i2c_device_cfg = {
+            .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+            .device_address = addr,
+            .scl_speed_hz = NFC_I2C_CLK_HZ,
+            .scl_wait_us = 0,
+            .flags = {
+                .disable_ack_check = 0,
+            },
+        };
+        ESP_ERROR_CHECK(i2c_master_bus_add_device(i2c_bus, &i2c_device_cfg, &i2c_device_));
+    }
+
+    bool Initialize() {
+        if (initialized_) {
+            return true;
+        }
+
+        HardwareReset();
+        Wakeup();
+
+        uint32_t version = 0;
+        if (!ReadFirmwareVersion(version)) {
+            ESP_LOGW(TAG, "PN532 not detected on I2C address 0x%02X", NFC_I2C_ADDR);
+            return false;
+        }
+
+        if (!SamConfiguration()) {
+            ESP_LOGW(TAG, "PN532 SAMConfiguration failed");
+            return false;
+        }
+
+        firmware_version_ = version;
+        initialized_ = true;
+        ESP_LOGI(TAG, "PN532 initialized, firmware=0x%08" PRIX32, firmware_version_);
+        return true;
+    }
+
+    bool IsReady() const {
+        return initialized_;
+    }
+
+    bool GetFirmwareVersion(uint32_t& version) {
+        if (firmware_version_ != 0) {
+            version = firmware_version_;
+            return true;
+        }
+        return ReadFirmwareVersion(version);
+    }
+
+    bool ReadPassiveTargetUid(TagInfo& tag, int timeout_ms) {
+        tag = {};
+        if (!Initialize()) {
+            return false;
+        }
+
+        std::vector<uint8_t> response;
+        const uint8_t command[] = {
+            kCommandInListPassiveTarget,
+            0x01, // max one target
+            0x00, // 106 kbps type A
+        };
+        if (!ReadResponse(command, sizeof(command), response, timeout_ms)) {
+            return true;
+        }
+
+        if (response.empty() || response[0] == 0) {
+            return true;
+        }
+        if (response.size() < 6) {
+            ESP_LOGW(TAG, "PN532 target response too short: %u", static_cast<unsigned>(response.size()));
+            return false;
+        }
+
+        const uint8_t uid_len = response[5];
+        if (response.size() < static_cast<size_t>(6 + uid_len)) {
+            ESP_LOGW(TAG, "PN532 UID response truncated");
+            return false;
+        }
+
+        tag.present = true;
+        tag.atqa = (static_cast<uint16_t>(response[2]) << 8) | response[3];
+        tag.sak = response[4];
+        tag.uid.assign(response.begin() + 6, response.begin() + 6 + uid_len);
+        return true;
+    }
+
+private:
+    static constexpr uint8_t kPreamble = 0x00;
+    static constexpr uint8_t kStartCode1 = 0x00;
+    static constexpr uint8_t kStartCode2 = 0xFF;
+    static constexpr uint8_t kHostToPn532 = 0xD4;
+    static constexpr uint8_t kPn532ToHost = 0xD5;
+    static constexpr uint8_t kPostamble = 0x00;
+    static constexpr uint8_t kI2cReady = 0x01;
+    static constexpr uint8_t kCommandGetFirmwareVersion = 0x02;
+    static constexpr uint8_t kCommandSamConfiguration = 0x14;
+    static constexpr uint8_t kCommandInListPassiveTarget = 0x4A;
+
+    i2c_master_dev_handle_t i2c_device_ = nullptr;
+    gpio_num_t reset_pin_ = GPIO_NUM_NC;
+    bool initialized_ = false;
+    uint32_t firmware_version_ = 0;
+
+    static uint8_t Checksum(uint8_t value) {
+        return static_cast<uint8_t>(~value + 1);
+    }
+
+    void HardwareReset() {
+        if (reset_pin_ == GPIO_NUM_NC) {
+            return;
+        }
+
+        gpio_config_t reset_cfg = {
+            .pin_bit_mask = (1ULL << reset_pin_),
+            .mode = GPIO_MODE_OUTPUT,
+            .pull_up_en = GPIO_PULLUP_DISABLE,
+            .pull_down_en = GPIO_PULLDOWN_DISABLE,
+            .intr_type = GPIO_INTR_DISABLE,
+        };
+        ESP_ERROR_CHECK(gpio_config(&reset_cfg));
+        gpio_set_level(reset_pin_, 0);
+        vTaskDelay(pdMS_TO_TICKS(100));
+        gpio_set_level(reset_pin_, 1);
+        vTaskDelay(pdMS_TO_TICKS(400));
+    }
+
+    void Wakeup() {
+        uint8_t wakeup = 0x00;
+        i2c_master_transmit(i2c_device_, &wakeup, sizeof(wakeup), 100);
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+    bool WaitReady(int timeout_ms) {
+        const int64_t deadline = esp_timer_get_time() + static_cast<int64_t>(timeout_ms) * 1000;
+        do {
+            uint8_t status = 0;
+            esp_err_t err = i2c_master_receive(i2c_device_, &status, sizeof(status), 20);
+            if (err == ESP_OK && status == kI2cReady) {
+                return true;
+            }
+            vTaskDelay(pdMS_TO_TICKS(10));
+        } while (esp_timer_get_time() < deadline);
+        return false;
+    }
+
+    bool ReadAck() {
+        static const uint8_t kAckFrame[] = {0x00, 0x00, 0xFF, 0x00, 0xFF, 0x00};
+        if (!WaitReady(1000)) {
+            return false;
+        }
+
+        uint8_t ack[sizeof(kAckFrame) + 1] = {};
+        esp_err_t err = i2c_master_receive(i2c_device_, ack, sizeof(ack), 100);
+        if (err != ESP_OK) {
+            ESP_LOGD(TAG, "PN532 ACK read failed: %s", esp_err_to_name(err));
+            return false;
+        }
+        if (ack[0] != kI2cReady) {
+            return false;
+        }
+        for (size_t i = 0; i < sizeof(kAckFrame); ++i) {
+            if (ack[i + 1] != kAckFrame[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool SendCommand(const uint8_t* command, size_t command_len) {
+        const uint8_t len = static_cast<uint8_t>(command_len + 1);
+        std::vector<uint8_t> frame;
+        frame.reserve(command_len + 8);
+        frame.push_back(kPreamble);
+        frame.push_back(kStartCode1);
+        frame.push_back(kStartCode2);
+        frame.push_back(len);
+        frame.push_back(Checksum(len));
+        frame.push_back(kHostToPn532);
+
+        uint8_t sum = kHostToPn532;
+        for (size_t i = 0; i < command_len; ++i) {
+            frame.push_back(command[i]);
+            sum = static_cast<uint8_t>(sum + command[i]);
+        }
+        frame.push_back(Checksum(sum));
+        frame.push_back(kPostamble);
+
+        esp_err_t err = i2c_master_transmit(i2c_device_, frame.data(), frame.size(), 1000);
+        if (err != ESP_OK) {
+            ESP_LOGD(TAG, "PN532 command write failed: %s", esp_err_to_name(err));
+            return false;
+        }
+        return ReadAck();
+    }
+
+    bool ReadResponse(const uint8_t* command, size_t command_len, std::vector<uint8_t>& response, int timeout_ms) {
+        response.clear();
+        if (command_len == 0 || !SendCommand(command, command_len)) {
+            return false;
+        }
+        if (!WaitReady(timeout_ms)) {
+            return false;
+        }
+
+        uint8_t raw[64] = {};
+        esp_err_t err = i2c_master_receive(i2c_device_, raw, sizeof(raw), 1000);
+        if (err != ESP_OK) {
+            ESP_LOGD(TAG, "PN532 response read failed: %s", esp_err_to_name(err));
+            return false;
+        }
+
+        if (raw[0] != kI2cReady || raw[1] != kPreamble || raw[2] != kStartCode1 || raw[3] != kStartCode2) {
+            return false;
+        }
+
+        const uint8_t len = raw[4];
+        if (len < 2 || static_cast<uint8_t>(len + raw[5]) != 0 || len + 8 > sizeof(raw)) {
+            return false;
+        }
+        if (raw[6] != kPn532ToHost || raw[7] != static_cast<uint8_t>(command[0] + 1)) {
+            return false;
+        }
+
+        uint8_t sum = 0;
+        for (size_t i = 0; i < len; ++i) {
+            sum = static_cast<uint8_t>(sum + raw[6 + i]);
+        }
+        if (static_cast<uint8_t>(sum + raw[6 + len]) != 0) {
+            return false;
+        }
+
+        const size_t data_len = len - 2;
+        response.assign(raw + 8, raw + 8 + data_len);
+        return true;
+    }
+
+    bool ReadFirmwareVersion(uint32_t& version) {
+        std::vector<uint8_t> response;
+        const uint8_t command[] = {kCommandGetFirmwareVersion};
+        if (!ReadResponse(command, sizeof(command), response, 1000) || response.size() < 4) {
+            return false;
+        }
+
+        version = (static_cast<uint32_t>(response[0]) << 24) |
+                  (static_cast<uint32_t>(response[1]) << 16) |
+                  (static_cast<uint32_t>(response[2]) << 8) |
+                  response[3];
+        return true;
+    }
+
+    bool SamConfiguration() {
+        std::vector<uint8_t> response;
+        const uint8_t command[] = {
+            kCommandSamConfiguration,
+            0x01, // normal mode
+            0x14, // timeout: about one second
+            0x01,
+        };
+        return ReadResponse(command, sizeof(command), response, 1000);
+    }
+};
+
+static std::string BytesToHex(const std::vector<uint8_t>& data) {
+    static const char kHex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(data.size() * 2);
+    for (uint8_t byte : data) {
+        out.push_back(kHex[(byte >> 4) & 0x0F]);
+        out.push_back(kHex[byte & 0x0F]);
+    }
+    return out;
+}
 
 
 class DoitAiEyeVisionBoard : public DualNetworkBoard {
@@ -30,6 +319,8 @@ private:
     i2c_master_bus_handle_t i2c_bus_ = nullptr;
     Button boot_button_;
     Display* display_ = nullptr;
+    Esp32Camera* camera_ = nullptr;
+    Pn532Nfc* nfc_ = nullptr;
     adc_battery_estimation_handle_t battery_handle_ = nullptr;
     esp_timer_handle_t battery_check_timer_ = nullptr;
     bool low_battery_warned_ = false;  // 防止重复播放
@@ -67,8 +358,51 @@ private:
         }
     }
 
+    bool IsCameraPin(gpio_num_t pin) const {
+        if (pin == GPIO_NUM_NC) {
+            return false;
+        }
+
+        const gpio_num_t camera_pins[] = {
+            CAMERA_PIN_XCLK,
+            CAMERA_PIN_PCLK,
+            CAMERA_PIN_VSYNC,
+            CAMERA_PIN_HREF,
+            CAMERA_PIN_D0,
+            CAMERA_PIN_D1,
+            CAMERA_PIN_D2,
+            CAMERA_PIN_D3,
+            CAMERA_PIN_D4,
+            CAMERA_PIN_D5,
+            CAMERA_PIN_D6,
+            CAMERA_PIN_D7,
+        };
+        for (gpio_num_t camera_pin : camera_pins) {
+            if (pin == camera_pin) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool CameraOverlapsLcd2Pins() const {
+        const gpio_num_t lcd2_pins[] = {
+            GC9A01_SPI2_LCD_GPIO_SCLK,
+            GC9A01_SPI2_LCD_GPIO_MOSI,
+            GC9A01_SPI2_LCD_GPIO_RST,
+            GC9A01_SPI2_LCD_GPIO_DC,
+            GC9A01_SPI2_LCD_GPIO_CS,
+        };
+        for (gpio_num_t lcd_pin : lcd2_pins) {
+            if (IsCameraPin(lcd_pin)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void InitializeI2c() {
-        // Initialize I2C bus for ES8311 audio codec
+        // Initialize shared I2C bus for ES8311, camera SCCB and PN532
         i2c_master_bus_config_t i2c_bus_cfg = {
             .i2c_port = I2C_NUM_0,
             .sda_io_num = AUDIO_CODEC_I2C_SDA_PIN,
@@ -82,7 +416,7 @@ private:
             },
         };
         ESP_ERROR_CHECK(i2c_new_master_bus(&i2c_bus_cfg, &i2c_bus_));
-        ESP_LOGI(TAG, "I2C bus initialized for ES8311");
+        ESP_LOGI(TAG, "Shared I2C bus initialized");
     }
 
     // 独立的 ADC 调试函数 - 直接读取 GPIO9 原始 ADC 数据
@@ -206,6 +540,11 @@ private:
     }
 
     void InitializeBatteryMonitor() {
+        if (IsCameraPin(BATTERY_ADC_PIN)) {
+            ESP_LOGW(TAG, "Skip battery ADC on GPIO%d because it overlaps with camera DVP pins", BATTERY_ADC_PIN);
+            return;
+        }
+
         // 先执行独立的 ADC 调试
         DebugBatteryAdc();
         
@@ -485,8 +824,22 @@ private:
     // 初始化双屏
     void InitializeDualScreenEye(){
         InitializeSpiEye1();
-        InitializeSpiEye2();
         InitializeGc9a01DisplayEye1();
+
+        if (CameraOverlapsLcd2Pins()) {
+            ESP_LOGW(TAG, "LCD2 pins overlap with camera DVP pins; initialize LCD1 only");
+            ClearPanelToBlack(lcd_panel1);
+            display_ = new SpiLcdDisplay(
+                lcd_io1, lcd_panel1,
+                DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
+                DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY
+            );
+            vTaskDelay(pdMS_TO_TICKS(GC9A01_LCD_FIRST_FRAME_DELAY_MS));
+            SetDisplaysOn(true);
+            return;
+        }
+
+        InitializeSpiEye2();
         InitializeGc9a01DisplayEye2();
         ClearDisplaysToBlack();
 
@@ -502,6 +855,11 @@ private:
     }
 
     void InitializeTouchButton() {
+        if (IsCameraPin(GPIO_NUM_13) || IsCameraPin(GPIO_NUM_14)) {
+            ESP_LOGW(TAG, "Skip touch buttons because their GPIOs overlap with camera DVP pins");
+            return;
+        }
+
         ESP_LOGI(TAG, "InitializeTouchButton called");
         if (!touch_button_) {
             ESP_LOGI(TAG, "Creating TouchButton instance");
@@ -515,6 +873,133 @@ private:
         }
     }
 
+    void InitializeCamera() {
+        static esp_cam_ctlr_dvp_pin_config_t dvp_pin_config = {
+            .data_width = CAM_CTLR_DATA_WIDTH_8,
+            .data_io = {
+                [0] = CAMERA_PIN_D0,
+                [1] = CAMERA_PIN_D1,
+                [2] = CAMERA_PIN_D2,
+                [3] = CAMERA_PIN_D3,
+                [4] = CAMERA_PIN_D4,
+                [5] = CAMERA_PIN_D5,
+                [6] = CAMERA_PIN_D6,
+                [7] = CAMERA_PIN_D7,
+            },
+            .vsync_io = CAMERA_PIN_VSYNC,
+            .de_io = CAMERA_PIN_HREF,
+            .pclk_io = CAMERA_PIN_PCLK,
+            .xclk_io = CAMERA_PIN_XCLK,
+        };
+
+        esp_video_init_sccb_config_t sccb_config = {
+            .init_sccb = false,
+            .i2c_handle = i2c_bus_,
+            .freq = 100000,
+        };
+
+        esp_video_init_dvp_config_t dvp_config = {
+            .sccb_config = sccb_config,
+            .reset_pin = CAMERA_PIN_RESET,
+            .pwdn_pin = CAMERA_PIN_PWDN,
+            .dvp_pin = dvp_pin_config,
+            .xclk_freq = CAMERA_XCLK_FREQ_HZ,
+        };
+
+        esp_video_init_config_t video_config = {
+            .dvp = &dvp_config,
+        };
+
+        camera_ = new Esp32Camera(video_config);
+        ESP_LOGI(TAG, "Camera initialized");
+    }
+
+    void InitializeNfc() {
+        nfc_ = new Pn532Nfc(i2c_bus_, NFC_I2C_ADDR, NFC_RESET_PIN);
+        if (!nfc_->Initialize()) {
+            ESP_LOGW(TAG, "NFC is not ready; tools will retry when called");
+        }
+    }
+
+    cJSON* CreateNfcFirmwareJson() {
+        cJSON* root = cJSON_CreateObject();
+        if (nfc_ == nullptr || !nfc_->Initialize()) {
+            cJSON_AddBoolToObject(root, "ready", false);
+            cJSON_AddStringToObject(root, "error", "PN532 not detected");
+            return root;
+        }
+
+        uint32_t version = 0;
+        if (!nfc_->GetFirmwareVersion(version)) {
+            cJSON_AddBoolToObject(root, "ready", false);
+            cJSON_AddStringToObject(root, "error", "Failed to read PN532 firmware");
+            return root;
+        }
+
+        cJSON_AddBoolToObject(root, "ready", true);
+        cJSON_AddStringToObject(root, "chip", "PN532");
+        cJSON_AddNumberToObject(root, "ic", (version >> 24) & 0xFF);
+        cJSON_AddNumberToObject(root, "version", (version >> 16) & 0xFF);
+        cJSON_AddNumberToObject(root, "revision", (version >> 8) & 0xFF);
+        cJSON_AddNumberToObject(root, "support", version & 0xFF);
+        return root;
+    }
+
+    cJSON* CreateNfcTagJson(int timeout_ms) {
+        cJSON* root = cJSON_CreateObject();
+        if (nfc_ == nullptr || !nfc_->Initialize()) {
+            cJSON_AddBoolToObject(root, "ready", false);
+            cJSON_AddStringToObject(root, "error", "PN532 not detected");
+            return root;
+        }
+
+        Pn532Nfc::TagInfo tag;
+        if (!nfc_->ReadPassiveTargetUid(tag, timeout_ms)) {
+            cJSON_AddBoolToObject(root, "ready", false);
+            cJSON_AddStringToObject(root, "error", "Failed to scan NFC tag");
+            return root;
+        }
+
+        cJSON_AddBoolToObject(root, "ready", true);
+        cJSON_AddBoolToObject(root, "present", tag.present);
+        if (!tag.present) {
+            return root;
+        }
+
+        cJSON_AddStringToObject(root, "uid", BytesToHex(tag.uid).c_str());
+        cJSON_AddNumberToObject(root, "uid_length", tag.uid.size());
+        cJSON_AddNumberToObject(root, "atqa", tag.atqa);
+        cJSON_AddNumberToObject(root, "sak", tag.sak);
+
+        cJSON* uid_bytes = cJSON_CreateArray();
+        for (uint8_t byte : tag.uid) {
+            cJSON_AddItemToArray(uid_bytes, cJSON_CreateNumber(byte));
+        }
+        cJSON_AddItemToObject(root, "uid_bytes", uid_bytes);
+        return root;
+    }
+
+    void InitializeTools() {
+        auto& mcp_server = McpServer::GetInstance();
+
+        mcp_server.AddTool("self.nfc.get_firmware",
+            "Get PN532 NFC reader firmware information.",
+            PropertyList(),
+            [this](const PropertyList& properties) -> ReturnValue {
+                return CreateNfcFirmwareJson();
+            });
+
+        mcp_server.AddTool("self.nfc.read_uid",
+            "Scan an ISO14443A NFC card and return its UID.",
+            PropertyList({
+                Property("timeout_ms", kPropertyTypeInteger, 1000, 100, 5000)
+            }),
+            [this](const PropertyList& properties) -> ReturnValue {
+                int timeout_ms = properties["timeout_ms"].value<int>();
+                return CreateNfcTagJson(timeout_ms);
+            });
+    }
+
 public:
     DoitAiEyeVisionBoard() : DualNetworkBoard(ML307_TX_PIN, ML307_RX_PIN, GPIO_NUM_NC, 0),  // 默认使用 WiFi 模式 (0=WiFi, 1=4G)
         boot_button_(BOOT_BUTTON_GPIO, false, 3000) {  // GPIO46, 上拉(active_low=false), 长按3秒
@@ -525,12 +1010,14 @@ public:
 
         // Initialize I2C bus first (required for ES8311)
         InitializeI2c();
+        InitializeNfc();
         InitializeButtons();
         InitializeBatteryMonitor();
         InitializeHibernationTimer();
         lcd_mutex_init();
         DelayDisplayStartupForPowerStabilize();
         InitializeDualScreenEye();
+        InitializeCamera();
         // ESP_LOGW(TAG, "Dual screen initialization disabled due to pin conflict with Audio");
         
         if (display_ == nullptr) {
@@ -538,6 +1025,7 @@ public:
         }
 
         InitializeTouchButton();
+        InitializeTools();
         ESP_LOGI(TAG, "Board initialization completed");
     }
 
@@ -569,6 +1057,10 @@ public:
             return &backlight;
         }
         return nullptr;
+    }
+
+    virtual Camera* GetCamera() override {
+        return camera_;
     }
 };
 
