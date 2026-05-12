@@ -4,9 +4,9 @@
         {
             "name": "doit-ai-eye-vision",
             "sdkconfig_append": [
-                "CONFIG_CAMERA_OV2640=y",
-                "CONFIG_CAMERA_OV2640_AUTO_DETECT_DVP_INTERFACE_SENSOR=y",
-                "CONFIG_CAMERA_OV2640_DVP_YUV422_240X240_25FPS=y"
+                "CONFIG_CAMERA_GC2145=y",
+                "CONFIG_CAMERA_GC2145_AUTO_DETECT_DVP_INTERFACE_SENSOR=y",
+                "CONFIG_CAMERA_GC2145_DVP_RGB565_640X480_15FPS=y"
             ]
         }
     ]
