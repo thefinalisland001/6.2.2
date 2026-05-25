@@ -16,7 +16,7 @@
 
 #### `config.h`
 - 移植了所有 GPIO 引脚定义
-- 移植了 LCD 显示配置（GC9A01 双屏）
+- 移植了 LCD 显示配置（ST7735 0.90寸 128x128 双屏）
 - 移植了摄像头引脚配置
 - 移植了 ML307 4G 模块引脚配置
 - 适配了目标项目的配置格式
@@ -30,8 +30,8 @@
 #### `doit-ai-eye-vision.cc`
 - 移植了基本的板级类结构
 -  适配了 `DualNetworkBoard` 基类
--  实现了 SPI 总线初始化（SPI1 和 SPI2）
--  实现了 GC9A01 显示屏初始化（双屏）
+-  实现了一路 SPI 总线初始化
+-  实现了 ST7735 显示屏初始化（双屏共用 DC/SCLK/MOSI/RST，独立 CS）
 -  适配了 `Esp32Camera` 接口（使用目标项目的新接口）
 -  实现了按钮初始化
 -  适配了显示系统
@@ -65,7 +65,7 @@
 - 已在 `lcd_display.cc` 中实现 `DualScreenDisplay` 类
 - 使用第一个屏幕（panel1）作为主显示进行 LVGL 初始化
 - 第二个屏幕（panel2）的句柄已保存，可供将来使用（如魔眼显示）
-- 在 `doit-ai-eye-vision.cc` 中使用 `DualScreenDisplay` 替代单屏显示
+- 在 `doit-ai-eye-vision.cc` 中使用 `DualEyeDisplay` 驱动双屏眼睛显示
 
 ### 2. VbAduioCodec 
 
@@ -76,27 +76,18 @@
 - 所有音频编解码器相关功能被注释
 
 
-### 3. TouchButton 类
- **已完成移植**
+### 3. GPIO 触摸输入
+ **已完成适配**
 
-**位置**: `xiaozhi-esp32/main/boards/common/touch_button.h` 和 `touch_button.cc`
-
+**位置**: `doit-ai-eye-vision.cc`
 
 **实现说明**:
-- 已从源项目移植 `TouchButton` 类到目标项目
-- 适配了目标项目的接口：
-  - `app.OnTouch()` → `app.ToggleChatState()`
-  - `app.ResetWifiConfiguration()` → `wifi_board.EnterWifiConfigMode()`
-- 支持双网络板（DualNetworkBoard）的 WiFi 配置模式进入
-- 触摸按钮配置：
-  - TP4 (GPIO14) - 触摸按钮 1
-  - TP3 (GPIO13) - 触摸按钮 2
-  - 长按时间：3秒
-  - 灵敏度：0.1
+- 触摸输入使用 `GPIO_NUM_42`
+- 该脚按外部触摸模块的 GPIO 输出处理，不使用 ESP32-S3 内部 touch pad
 
 **功能**:
-- 短按：切换聊天状态（ToggleChatState）
-- 长按：进入 WiFi 配置模式（EnterWifiConfigMode）
+- 短触摸：切换搞怪表情
+- 长触摸：切换开心表情
 
 ### 4. 物联网初始化 
 
@@ -127,33 +118,50 @@
 ### GPIO 引脚配置
 
 #### ML307 4G 模块
-- TX: GPIO_NUM_12
-- RX: GPIO_NUM_11
+- TX: GPIO_NUM_11
+- RX: GPIO_NUM_12
 
-#### 音频编解码器（VB6824）
-- TX: GPIO_NUM_45
-- RX: GPIO_NUM_48
+#### 音频编解码器（ES8311）
+- I2C SDA: GPIO_NUM_5
+- I2C SCL: GPIO_NUM_4
+- I2S MCLK: GPIO_NUM_17
+- I2S BCLK: GPIO_NUM_16
+- I2S WS: GPIO_NUM_7
+- I2S DOUT: GPIO_NUM_6
+- I2S DIN: GPIO_NUM_15
 
-#### LCD 显示屏 1 (SPI1 - 小智)
-- SCLK: GPIO_NUM_42
-- MOSI: GPIO_NUM_2
-- RST: GPIO_NUM_1
+#### NFC（MFRC522 I2C）
+- I2C SDA: GPIO_NUM_5
+- I2C SCL: GPIO_NUM_4
+- I2C 地址: 0x28
+
+#### 电源/按键
+- 电源保持: GPIO_NUM_10
+- 按键检测: GPIO_NUM_46
+- 单击: 打断/开始对话
+- 长按 3 秒: 进入配网或切换网络
+
+#### 触摸
+- 触摸输入: GPIO_NUM_42
+
+#### LCD 显示屏（ST7735 0.90寸 12P SPI，共用 SPI）
+- SCLK: GPIO_NUM_14
+- MOSI: GPIO_NUM_47
+- RST: GPIO_NUM_48
 - DC: GPIO_NUM_41
-
-#### LCD 显示屏 2 (SPI2 - 魔眼)
-- SCLK: GPIO_NUM_38
-- MOSI: GPIO_NUM_39
-- RST: GPIO_NUM_40
-- DC: GPIO_NUM_0
+- CS1: GPIO_NUM_0
+- CS2: GPIO_NUM_3
+- 初始化序列: BOE + ST7735P
+- 板级驱动: `esp_lcd_st7735p_boe.cc`
 
 #### 摄像头
-- XCLK: GPIO_NUM_16
-- SIOD: GPIO_NUM_4
-- SIOC: GPIO_NUM_5
-- D0-D7: GPIO_NUM_21, 9, 3, 10, 47, 18, 17, 15
-- VSYNC: GPIO_NUM_6
-- HREF: GPIO_NUM_7
-- PCLK: GPIO_NUM_8
+- XCLK: GPIO_NUM_2
+- SIOD: GPIO_NUM_5
+- SIOC: GPIO_NUM_4
+- D0-D7: GPIO_NUM_13, 8, 18, 9, 21, 38, 39, 40
+- VSYNC: GPIO_NUM_43
+- HREF: GPIO_NUM_44
+- PCLK: GPIO_NUM_1
 
 ## 编译和配置
 
@@ -173,6 +181,3 @@ Xiaozhi Assistant
 - `ESPS3_AI_EYE_Vision_1/main/display/lcd_display.h` - DualScreenDisplay 类定义
 - `ESPS3_AI_EYE_Vision_1/main/audio_codecs/vb6824_audio_codec.h` - VB6824 音频编解码器
 - `ESPS3_AI_EYE_Vision_1/main/boards/doit-ai-eye-vision/doit-ai-01-kit-lcd.cc` - 原始实现
-
-
-

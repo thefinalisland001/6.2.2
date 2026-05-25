@@ -4,7 +4,7 @@
 #include "application.h"
 #include "button.h"
 #include "config.h"
-#include "boards/common/touch_button.h"
+#include "esp_lcd_st7735p_boe.h"
 #include "esp32_camera.h"
 #include "mcp_server.h"
 #include <adc_battery_estimation.h>
@@ -16,7 +16,6 @@
 #include <driver/gpio.h>
 #include <driver/spi_common.h>
 #include <driver/i2c_master.h>
-#include <esp_lcd_gc9a01.h>
 #include <font_emoji.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
@@ -29,7 +28,7 @@
 
 #define TAG "DoitAiEyeVision"
 
-class Pn532Nfc {
+class Mfrc522Nfc {
 public:
     struct TagInfo {
         bool present = false;
@@ -38,7 +37,7 @@ public:
         std::vector<uint8_t> uid;
     };
 
-    Pn532Nfc(i2c_master_bus_handle_t i2c_bus, uint8_t addr, gpio_num_t reset_pin)
+    Mfrc522Nfc(i2c_master_bus_handle_t i2c_bus, uint8_t addr, gpio_num_t reset_pin)
         : reset_pin_(reset_pin) {
         i2c_device_config_t i2c_device_cfg = {
             .dev_addr_length = I2C_ADDR_BIT_LEN_7,
@@ -58,22 +57,33 @@ public:
         }
 
         HardwareReset();
-        Wakeup();
-
-        uint32_t version = 0;
-        if (!ReadFirmwareVersion(version)) {
-            ESP_LOGW(TAG, "PN532 not detected on I2C address 0x%02X", NFC_I2C_ADDR);
+        if (!SoftReset()) {
+            ESP_LOGW(TAG, "MFRC522 soft reset failed on I2C address 0x%02X", NFC_I2C_ADDR);
             return false;
         }
 
-        if (!SamConfiguration()) {
-            ESP_LOGW(TAG, "PN532 SAMConfiguration failed");
+        WriteRegister(kTModeReg, 0x80);
+        WriteRegister(kTPrescalerReg, 0xA9);
+        WriteRegister(kTReloadRegH, 0x03);
+        WriteRegister(kTReloadRegL, 0xE8);
+        WriteRegister(kTxASKReg, 0x40);
+        WriteRegister(kModeReg, 0x3D);
+        WriteRegister(kRFCfgReg, 0x70);
+        AntennaOn();
+
+        uint8_t version = 0;
+        if (!ReadFirmwareVersion(version)) {
+            ESP_LOGW(TAG, "MFRC522 not detected on I2C address 0x%02X", NFC_I2C_ADDR);
+            return false;
+        }
+        if (version == 0x00 || version == 0xFF) {
+            ESP_LOGW(TAG, "MFRC522 VersionReg returned invalid value 0x%02X", version);
             return false;
         }
 
         firmware_version_ = version;
         initialized_ = true;
-        ESP_LOGI(TAG, "PN532 initialized, firmware=0x%08" PRIX32, firmware_version_);
+        ESP_LOGI(TAG, "MFRC522 initialized, VersionReg=0x%02X", firmware_version_);
         return true;
     }
 
@@ -81,7 +91,7 @@ public:
         return initialized_;
     }
 
-    bool GetFirmwareVersion(uint32_t& version) {
+    bool GetFirmwareVersion(uint8_t& version) {
         if (firmware_version_ != 0) {
             version = firmware_version_;
             return true;
@@ -95,57 +105,64 @@ public:
             return false;
         }
 
-        std::vector<uint8_t> response;
-        const uint8_t command[] = {
-            kCommandInListPassiveTarget,
-            0x01, // max one target
-            0x00, // 106 kbps type A
-        };
-        if (!ReadResponse(command, sizeof(command), response, timeout_ms)) {
-            return true;
-        }
-
-        if (response.empty() || response[0] == 0) {
-            return true;
-        }
-        if (response.size() < 6) {
-            ESP_LOGW(TAG, "PN532 target response too short: %u", static_cast<unsigned>(response.size()));
-            return false;
-        }
-
-        const uint8_t uid_len = response[5];
-        if (response.size() < static_cast<size_t>(6 + uid_len)) {
-            ESP_LOGW(TAG, "PN532 UID response truncated");
-            return false;
-        }
-
-        tag.present = true;
-        tag.atqa = (static_cast<uint16_t>(response[2]) << 8) | response[3];
-        tag.sak = response[4];
-        tag.uid.assign(response.begin() + 6, response.begin() + 6 + uid_len);
+        const int64_t deadline = esp_timer_get_time() + static_cast<int64_t>(timeout_ms) * 1000;
+        do {
+            uint16_t atqa = 0;
+            auto status = RequestA(atqa);
+            if (status == PiccStatus::kOk) {
+                tag.atqa = atqa;
+                return Select(tag);
+            }
+            if (status == PiccStatus::kError) {
+                return false;
+            }
+            vTaskDelay(pdMS_TO_TICKS(25));
+        } while (esp_timer_get_time() < deadline);
         return true;
     }
 
 private:
-    static constexpr uint8_t kPreamble = 0x00;
-    static constexpr uint8_t kStartCode1 = 0x00;
-    static constexpr uint8_t kStartCode2 = 0xFF;
-    static constexpr uint8_t kHostToPn532 = 0xD4;
-    static constexpr uint8_t kPn532ToHost = 0xD5;
-    static constexpr uint8_t kPostamble = 0x00;
-    static constexpr uint8_t kI2cReady = 0x01;
-    static constexpr uint8_t kCommandGetFirmwareVersion = 0x02;
-    static constexpr uint8_t kCommandSamConfiguration = 0x14;
-    static constexpr uint8_t kCommandInListPassiveTarget = 0x4A;
+    enum class PiccStatus {
+        kOk,
+        kTimeout,
+        kError,
+    };
+
+    static constexpr uint8_t kCommandIdle = 0x00;
+    static constexpr uint8_t kCommandCalcCRC = 0x03;
+    static constexpr uint8_t kCommandTransceive = 0x0C;
+    static constexpr uint8_t kCommandSoftReset = 0x0F;
+
+    static constexpr uint8_t kCommandReg = 0x01;
+    static constexpr uint8_t kComIrqReg = 0x04;
+    static constexpr uint8_t kDivIrqReg = 0x05;
+    static constexpr uint8_t kErrorReg = 0x06;
+    static constexpr uint8_t kFIFODataReg = 0x09;
+    static constexpr uint8_t kFIFOLevelReg = 0x0A;
+    static constexpr uint8_t kControlReg = 0x0C;
+    static constexpr uint8_t kBitFramingReg = 0x0D;
+    static constexpr uint8_t kModeReg = 0x11;
+    static constexpr uint8_t kTxControlReg = 0x14;
+    static constexpr uint8_t kTxASKReg = 0x15;
+    static constexpr uint8_t kRFCfgReg = 0x26;
+    static constexpr uint8_t kTModeReg = 0x2A;
+    static constexpr uint8_t kTPrescalerReg = 0x2B;
+    static constexpr uint8_t kTReloadRegH = 0x2C;
+    static constexpr uint8_t kTReloadRegL = 0x2D;
+    static constexpr uint8_t kVersionReg = 0x37;
+    static constexpr uint8_t kCRCResultRegH = 0x21;
+    static constexpr uint8_t kCRCResultRegL = 0x22;
+
+    static constexpr uint8_t kPiccCmdREQA = 0x26;
+    static constexpr uint8_t kPiccCmdSELCL1 = 0x93;
+    static constexpr uint8_t kPiccCmdSELCL2 = 0x95;
+    static constexpr uint8_t kPiccCmdSELCL3 = 0x97;
+    static constexpr uint8_t kPiccCmdCT = 0x88;
 
     i2c_master_dev_handle_t i2c_device_ = nullptr;
     gpio_num_t reset_pin_ = GPIO_NUM_NC;
     bool initialized_ = false;
-    uint32_t firmware_version_ = 0;
-
-    static uint8_t Checksum(uint8_t value) {
-        return static_cast<uint8_t>(~value + 1);
-    }
+    uint8_t firmware_version_ = 0;
 
     void HardwareReset() {
         if (reset_pin_ == GPIO_NUM_NC) {
@@ -166,139 +183,261 @@ private:
         vTaskDelay(pdMS_TO_TICKS(400));
     }
 
-    void Wakeup() {
-        uint8_t wakeup = 0x00;
-        i2c_master_transmit(i2c_device_, &wakeup, sizeof(wakeup), 100);
-        vTaskDelay(pdMS_TO_TICKS(10));
-    }
-
-    bool WaitReady(int timeout_ms) {
-        const int64_t deadline = esp_timer_get_time() + static_cast<int64_t>(timeout_ms) * 1000;
-        do {
-            uint8_t status = 0;
-            esp_err_t err = i2c_master_receive(i2c_device_, &status, sizeof(status), 20);
-            if (err == ESP_OK && status == kI2cReady) {
-                return true;
-            }
-            vTaskDelay(pdMS_TO_TICKS(10));
-        } while (esp_timer_get_time() < deadline);
-        return false;
-    }
-
-    bool ReadAck() {
-        static const uint8_t kAckFrame[] = {0x00, 0x00, 0xFF, 0x00, 0xFF, 0x00};
-        if (!WaitReady(1000)) {
-            return false;
-        }
-
-        uint8_t ack[sizeof(kAckFrame) + 1] = {};
-        esp_err_t err = i2c_master_receive(i2c_device_, ack, sizeof(ack), 100);
+    bool WriteRegister(uint8_t reg, uint8_t value) {
+        const uint8_t data[] = {
+            static_cast<uint8_t>(reg & 0x3F),
+            value,
+        };
+        esp_err_t err = i2c_master_transmit(i2c_device_, data, sizeof(data), 100);
         if (err != ESP_OK) {
-            ESP_LOGD(TAG, "PN532 ACK read failed: %s", esp_err_to_name(err));
+            ESP_LOGD(TAG, "MFRC522 write reg 0x%02X failed: %s", reg, esp_err_to_name(err));
             return false;
         }
-        if (ack[0] != kI2cReady) {
-            return false;
-        }
-        for (size_t i = 0; i < sizeof(kAckFrame); ++i) {
-            if (ack[i + 1] != kAckFrame[i]) {
+        return true;
+    }
+
+    bool WriteRegister(uint8_t reg, const uint8_t* data, size_t len) {
+        for (size_t i = 0; i < len; ++i) {
+            if (!WriteRegister(reg, data[i])) {
                 return false;
             }
         }
         return true;
     }
 
-    bool SendCommand(const uint8_t* command, size_t command_len) {
-        const uint8_t len = static_cast<uint8_t>(command_len + 1);
-        std::vector<uint8_t> frame;
-        frame.reserve(command_len + 8);
-        frame.push_back(kPreamble);
-        frame.push_back(kStartCode1);
-        frame.push_back(kStartCode2);
-        frame.push_back(len);
-        frame.push_back(Checksum(len));
-        frame.push_back(kHostToPn532);
-
-        uint8_t sum = kHostToPn532;
-        for (size_t i = 0; i < command_len; ++i) {
-            frame.push_back(command[i]);
-            sum = static_cast<uint8_t>(sum + command[i]);
-        }
-        frame.push_back(Checksum(sum));
-        frame.push_back(kPostamble);
-
-        esp_err_t err = i2c_master_transmit(i2c_device_, frame.data(), frame.size(), 1000);
+    bool ReadRegister(uint8_t reg, uint8_t& value) {
+        uint8_t addr = static_cast<uint8_t>(reg & 0x3F);
+        esp_err_t err = i2c_master_transmit_receive(i2c_device_, &addr, sizeof(addr), &value, sizeof(value), 100);
         if (err != ESP_OK) {
-            ESP_LOGD(TAG, "PN532 command write failed: %s", esp_err_to_name(err));
+            ESP_LOGD(TAG, "MFRC522 read reg 0x%02X failed: %s", reg, esp_err_to_name(err));
             return false;
         }
-        return ReadAck();
+        return true;
     }
 
-    bool ReadResponse(const uint8_t* command, size_t command_len, std::vector<uint8_t>& response, int timeout_ms) {
-        response.clear();
-        if (command_len == 0 || !SendCommand(command, command_len)) {
-            return false;
-        }
-        if (!WaitReady(timeout_ms)) {
-            return false;
-        }
-
-        uint8_t raw[64] = {};
-        esp_err_t err = i2c_master_receive(i2c_device_, raw, sizeof(raw), 1000);
-        if (err != ESP_OK) {
-            ESP_LOGD(TAG, "PN532 response read failed: %s", esp_err_to_name(err));
-            return false;
-        }
-
-        if (raw[0] != kI2cReady || raw[1] != kPreamble || raw[2] != kStartCode1 || raw[3] != kStartCode2) {
-            return false;
-        }
-
-        const uint8_t len = raw[4];
-        if (len < 2 || static_cast<uint8_t>(len + raw[5]) != 0 || len + 8 > sizeof(raw)) {
-            return false;
-        }
-        if (raw[6] != kPn532ToHost || raw[7] != static_cast<uint8_t>(command[0] + 1)) {
-            return false;
-        }
-
-        uint8_t sum = 0;
+    bool ReadRegister(uint8_t reg, uint8_t* data, size_t len) {
         for (size_t i = 0; i < len; ++i) {
-            sum = static_cast<uint8_t>(sum + raw[6 + i]);
+            if (!ReadRegister(reg, data[i])) {
+                return false;
+            }
         }
-        if (static_cast<uint8_t>(sum + raw[6 + len]) != 0) {
-            return false;
-        }
-
-        const size_t data_len = len - 2;
-        response.assign(raw + 8, raw + 8 + data_len);
         return true;
     }
 
-    bool ReadFirmwareVersion(uint32_t& version) {
-        std::vector<uint8_t> response;
-        const uint8_t command[] = {kCommandGetFirmwareVersion};
-        if (!ReadResponse(command, sizeof(command), response, 1000) || response.size() < 4) {
+    bool SetBitMask(uint8_t reg, uint8_t mask) {
+        uint8_t value = 0;
+        if (!ReadRegister(reg, value)) {
+            return false;
+        }
+        return WriteRegister(reg, value | mask);
+    }
+
+    bool ClearBitMask(uint8_t reg, uint8_t mask) {
+        uint8_t value = 0;
+        if (!ReadRegister(reg, value)) {
+            return false;
+        }
+        return WriteRegister(reg, value & ~mask);
+    }
+
+    bool SoftReset() {
+        if (!WriteRegister(kCommandReg, kCommandSoftReset)) {
             return false;
         }
 
-        version = (static_cast<uint32_t>(response[0]) << 24) |
-                  (static_cast<uint32_t>(response[1]) << 16) |
-                  (static_cast<uint32_t>(response[2]) << 8) |
-                  response[3];
-        return true;
+        const int64_t deadline = esp_timer_get_time() + 100 * 1000;
+        uint8_t command = 0;
+        do {
+            vTaskDelay(pdMS_TO_TICKS(5));
+            if (!ReadRegister(kCommandReg, command)) {
+                return false;
+            }
+            if ((command & (1 << 4)) == 0) {
+                return true;
+            }
+        } while (esp_timer_get_time() < deadline);
+        return false;
     }
 
-    bool SamConfiguration() {
+    bool AntennaOn() {
+        return SetBitMask(kTxControlReg, 0x03);
+    }
+
+    bool ReadFirmwareVersion(uint8_t& version) {
+        return ReadRegister(kVersionReg, version);
+    }
+
+    bool CalculateCrc(const uint8_t* data, size_t len, uint8_t result[2]) {
+        if (!WriteRegister(kCommandReg, kCommandIdle) ||
+            !WriteRegister(kDivIrqReg, 0x04) ||
+            !SetBitMask(kFIFOLevelReg, 0x80) ||
+            !WriteRegister(kFIFODataReg, data, len) ||
+            !WriteRegister(kCommandReg, kCommandCalcCRC)) {
+            return false;
+        }
+
+        const int64_t deadline = esp_timer_get_time() + 90 * 1000;
+        uint8_t irq = 0;
+        do {
+            if (!ReadRegister(kDivIrqReg, irq)) {
+                return false;
+            }
+            if (irq & 0x04) {
+                WriteRegister(kCommandReg, kCommandIdle);
+                return ReadRegister(kCRCResultRegL, result[0]) &&
+                       ReadRegister(kCRCResultRegH, result[1]);
+            }
+            vTaskDelay(pdMS_TO_TICKS(1));
+        } while (esp_timer_get_time() < deadline);
+
+        WriteRegister(kCommandReg, kCommandIdle);
+        return false;
+    }
+
+    PiccStatus CommunicateWithPicc(uint8_t command, uint8_t wait_irq, const uint8_t* send_data,
+                                   size_t send_len, std::vector<uint8_t>& back_data,
+                                   uint8_t& valid_bits, int timeout_ms = 50) {
+        if (!WriteRegister(kCommandReg, kCommandIdle) ||
+            !WriteRegister(kComIrqReg, 0x7F) ||
+            !SetBitMask(kFIFOLevelReg, 0x80) ||
+            !WriteRegister(kFIFODataReg, send_data, send_len) ||
+            !WriteRegister(kBitFramingReg, valid_bits) ||
+            !WriteRegister(kCommandReg, command)) {
+            return PiccStatus::kError;
+        }
+
+        if (command == kCommandTransceive && !SetBitMask(kBitFramingReg, 0x80)) {
+            return PiccStatus::kError;
+        }
+
+        const int64_t deadline = esp_timer_get_time() + static_cast<int64_t>(timeout_ms) * 1000;
+        uint8_t irq = 0;
+        bool completed = false;
+        do {
+            if (!ReadRegister(kComIrqReg, irq)) {
+                ClearBitMask(kBitFramingReg, 0x80);
+                return PiccStatus::kError;
+            }
+            if (irq & wait_irq) {
+                completed = true;
+                break;
+            }
+            if (irq & 0x01) {
+                ClearBitMask(kBitFramingReg, 0x80);
+                return PiccStatus::kTimeout;
+            }
+            vTaskDelay(pdMS_TO_TICKS(1));
+        } while (esp_timer_get_time() < deadline);
+
+        ClearBitMask(kBitFramingReg, 0x80);
+        if (!completed) {
+            return PiccStatus::kTimeout;
+        }
+
+        uint8_t error = 0;
+        if (!ReadRegister(kErrorReg, error)) {
+            return PiccStatus::kError;
+        }
+        if (error & 0x13) {
+            return PiccStatus::kError;
+        }
+
+        uint8_t fifo_level = 0;
+        uint8_t control = 0;
+        if (!ReadRegister(kFIFOLevelReg, fifo_level) || !ReadRegister(kControlReg, control)) {
+            return PiccStatus::kError;
+        }
+
+        valid_bits = control & 0x07;
+        back_data.assign(fifo_level, 0);
+        if (!back_data.empty() && !ReadRegister(kFIFODataReg, back_data.data(), back_data.size())) {
+            back_data.clear();
+            return PiccStatus::kError;
+        }
+        return PiccStatus::kOk;
+    }
+
+    PiccStatus Transceive(const uint8_t* send_data, size_t send_len, std::vector<uint8_t>& back_data,
+                          uint8_t& valid_bits, int timeout_ms = 50) {
+        return CommunicateWithPicc(kCommandTransceive, 0x30, send_data, send_len,
+                                   back_data, valid_bits, timeout_ms);
+    }
+
+    PiccStatus RequestA(uint16_t& atqa) {
         std::vector<uint8_t> response;
-        const uint8_t command[] = {
-            kCommandSamConfiguration,
-            0x01, // normal mode
-            0x14, // timeout: about one second
-            0x01,
+        const uint8_t request[] = {kPiccCmdREQA};
+        uint8_t valid_bits = 7;
+        auto status = Transceive(request, sizeof(request), response, valid_bits, 50);
+        if (status != PiccStatus::kOk) {
+            return status;
+        }
+        if (response.size() != 2 || valid_bits != 0) {
+            return PiccStatus::kError;
+        }
+        atqa = (static_cast<uint16_t>(response[0]) << 8) | response[1];
+        return PiccStatus::kOk;
+    }
+
+    bool Select(TagInfo& tag) {
+        static const uint8_t cascade_levels[] = {
+            kPiccCmdSELCL1,
+            kPiccCmdSELCL2,
+            kPiccCmdSELCL3,
         };
-        return ReadResponse(command, sizeof(command), response, 1000);
+
+        tag.uid.clear();
+        for (uint8_t sel : cascade_levels) {
+            const uint8_t anticollision[] = {sel, 0x20};
+            std::vector<uint8_t> response;
+            uint8_t valid_bits = 0;
+            auto status = Transceive(anticollision, sizeof(anticollision), response, valid_bits, 50);
+            if (status != PiccStatus::kOk || response.size() != 5 || valid_bits != 0) {
+                return false;
+            }
+
+            uint8_t bcc = response[0] ^ response[1] ^ response[2] ^ response[3];
+            if (bcc != response[4]) {
+                ESP_LOGW(TAG, "MFRC522 anticollision BCC mismatch");
+                return false;
+            }
+
+            const bool cascade_tag = response[0] == kPiccCmdCT;
+            if (cascade_tag) {
+                tag.uid.insert(tag.uid.end(), response.begin() + 1, response.begin() + 4);
+            } else {
+                tag.uid.insert(tag.uid.end(), response.begin(), response.begin() + 4);
+            }
+
+            uint8_t select_frame[9] = {
+                sel,
+                0x70,
+                response[0],
+                response[1],
+                response[2],
+                response[3],
+                response[4],
+                0x00,
+                0x00,
+            };
+            if (!CalculateCrc(select_frame, 7, select_frame + 7)) {
+                return false;
+            }
+
+            response.clear();
+            valid_bits = 0;
+            status = Transceive(select_frame, sizeof(select_frame), response, valid_bits, 50);
+            if (status != PiccStatus::kOk || response.size() != 1 || valid_bits != 0) {
+                return false;
+            }
+
+            tag.sak = response[0];
+            if ((tag.sak & 0x04) == 0) {
+                tag.present = true;
+                return true;
+            }
+        }
+
+        return false;
     }
 };
 
@@ -320,7 +459,7 @@ private:
     Button boot_button_;
     Display* display_ = nullptr;
     Esp32Camera* camera_ = nullptr;
-    Pn532Nfc* nfc_ = nullptr;
+    Mfrc522Nfc* nfc_ = nullptr;
     adc_battery_estimation_handle_t battery_handle_ = nullptr;
     esp_timer_handle_t battery_check_timer_ = nullptr;
     bool low_battery_warned_ = false;  // 防止重复播放
@@ -338,25 +477,13 @@ private:
     esp_timer_handle_t hibernation_timer_ = nullptr;
     static constexpr int HIBERNATION_TIMEOUT_MS = 4 * 60 * 1000;  // 4分钟
 
-    std::unique_ptr<TouchButton> touch_button_;
+    std::unique_ptr<Button> touch_button_;
+    esp_timer_handle_t touch_restore_timer_ = nullptr;
 
-    /* LCD IO and panel */
-    esp_lcd_panel_io_handle_t lcd_io1 = NULL;
-    esp_lcd_panel_handle_t lcd_panel1 = NULL;
-    esp_lcd_panel_io_handle_t lcd_io2 = NULL;
-    esp_lcd_panel_handle_t lcd_panel2 = NULL;
-
-    // LCD �����������ڱ���˫������
-    SemaphoreHandle_t lcd_mutex = NULL;
-    void lcd_mutex_init(void) {
-        if (lcd_mutex == NULL) {
-            lcd_mutex = xSemaphoreCreateMutex();
-            if (lcd_mutex == NULL) {
-                ESP_LOGE(TAG, "Failed to create LCD mutex");
-                abort();
-            }
-        }
-    }
+    esp_lcd_panel_io_handle_t lcd_io1_ = nullptr;
+    esp_lcd_panel_handle_t lcd_panel1_ = nullptr;
+    esp_lcd_panel_io_handle_t lcd_io2_ = nullptr;
+    esp_lcd_panel_handle_t lcd_panel2_ = nullptr;
 
     bool IsCameraPin(gpio_num_t pin) const {
         if (pin == GPIO_NUM_NC) {
@@ -385,15 +512,16 @@ private:
         return false;
     }
 
-    bool CameraOverlapsLcd2Pins() const {
-        const gpio_num_t lcd2_pins[] = {
-            GC9A01_SPI2_LCD_GPIO_SCLK,
-            GC9A01_SPI2_LCD_GPIO_MOSI,
-            GC9A01_SPI2_LCD_GPIO_RST,
-            GC9A01_SPI2_LCD_GPIO_DC,
-            GC9A01_SPI2_LCD_GPIO_CS,
+    bool LcdPinsOverlapCameraPins() const {
+        const gpio_num_t lcd_pins[] = {
+            ST7735_LCD_GPIO_SCLK,
+            ST7735_LCD_GPIO_MOSI,
+            ST7735_LCD_GPIO_RST,
+            ST7735_LCD_GPIO_DC,
+            ST7735_LCD_GPIO_CS1,
+            ST7735_LCD_GPIO_CS2,
         };
-        for (gpio_num_t lcd_pin : lcd2_pins) {
+        for (gpio_num_t lcd_pin : lcd_pins) {
             if (IsCameraPin(lcd_pin)) {
                 return true;
             }
@@ -402,7 +530,7 @@ private:
     }
 
     void InitializeI2c() {
-        // Initialize shared I2C bus for ES8311, camera SCCB and PN532
+        // Initialize shared I2C bus for ES8311, camera SCCB and MFRC522
         i2c_master_bus_config_t i2c_bus_cfg = {
             .i2c_port = I2C_NUM_0,
             .sda_io_num = AUDIO_CODEC_I2C_SDA_PIN,
@@ -661,45 +789,58 @@ private:
         // TODO: 可在此添加实际休眠/深度睡眠逻辑
     }
 
-    void InitializeButtons() {
-        // IO46 按键配置：
-        // - 上拉，按下为低电平 (active_high = false)
-        // - 单击：打断或开始聆听（清除之前的聆听内容）
-        // - 长按 3s：进入配网模式
-        // - 配网模式中长按 3s：切换 4G 和 WiFi
-        
-        // 单击事件：使用事件位触发
-        boot_button_.OnClick([]() {
-            ESP_LOGI(TAG, "Button IO46 clicked (single click)");
-            auto& app = Application::GetInstance();
-            app.TriggerButtonClick();
-        });
-        
-        // 长按事件：使用事件位触发（3s 长按）
-        boot_button_.OnLongPress([]() {
-            ESP_LOGI(TAG, "Button IO46 long pressed (3s)");
-            auto& app = Application::GetInstance();
-            app.TriggerButtonLongPress();
-        });
-        
-        ESP_LOGI(TAG, "Button initialized on GPIO%d (pull-up, active low)", BOOT_BUTTON_GPIO);
-    }
+    void InitializePowerHold() {
+        if (POWER_HOLD_GPIO == GPIO_NUM_NC) {
+            return;
+        }
 
-    void DelayDisplayStartupForPowerStabilize() {
-#if GC9A01_LCD_POWER_STABILIZE_DELAY_MS > 0
-        gpio_config_t reset_cfg = {
-            .pin_bit_mask = (1ULL << GC9A01_SPI1_LCD_GPIO_RST) | (1ULL << GC9A01_SPI2_LCD_GPIO_RST),
+        gpio_config_t power_hold_cfg = {
+            .pin_bit_mask = (1ULL << POWER_HOLD_GPIO),
             .mode = GPIO_MODE_OUTPUT,
             .pull_up_en = GPIO_PULLUP_DISABLE,
             .pull_down_en = GPIO_PULLDOWN_DISABLE,
             .intr_type = GPIO_INTR_DISABLE,
         };
-        ESP_ERROR_CHECK(gpio_config(&reset_cfg));
-        gpio_set_level(GC9A01_SPI1_LCD_GPIO_RST, 0);
-        gpio_set_level(GC9A01_SPI2_LCD_GPIO_RST, 0);
-        ESP_LOGI(TAG, "Hold LCD reset low for %d ms while power stabilizes",
-            GC9A01_LCD_POWER_STABILIZE_DELAY_MS);
-        vTaskDelay(pdMS_TO_TICKS(GC9A01_LCD_POWER_STABILIZE_DELAY_MS));
+        ESP_ERROR_CHECK(gpio_config(&power_hold_cfg));
+        gpio_set_level(POWER_HOLD_GPIO, 1);
+        ESP_LOGI(TAG, "Power hold enabled on GPIO%d", POWER_HOLD_GPIO);
+    }
+
+    void InitializeButtons() {
+        // IO46: pull-up, active-low. Single click talks, long press enters config mode.
+        boot_button_.OnClick([]() {
+            ESP_LOGI(TAG, "Button IO46 clicked (single click)");
+            auto& app = Application::GetInstance();
+            app.TriggerButtonClick();
+        });
+
+        boot_button_.OnLongPress([]() {
+            ESP_LOGI(TAG, "Button IO46 long pressed (3s)");
+            auto& app = Application::GetInstance();
+            app.TriggerButtonLongPress();
+        });
+
+        ESP_LOGI(TAG, "Button initialized on GPIO%d (pull-up, active low)", BOOT_BUTTON_GPIO);
+    }
+
+    void DelayDisplayStartupForPowerStabilize() {
+#if ST7735_LCD_POWER_STABILIZE_DELAY_MS > 0
+        if (ST7735_LCD_GPIO_RST != GPIO_NUM_NC) {
+            gpio_config_t reset_cfg = {
+                .pin_bit_mask = (1ULL << ST7735_LCD_GPIO_RST),
+                .mode = GPIO_MODE_OUTPUT,
+                .pull_up_en = GPIO_PULLUP_DISABLE,
+                .pull_down_en = GPIO_PULLDOWN_DISABLE,
+                .intr_type = GPIO_INTR_DISABLE,
+            };
+            ESP_ERROR_CHECK(gpio_config(&reset_cfg));
+            gpio_set_level(ST7735_LCD_GPIO_RST, 0);
+            ESP_LOGI(TAG, "Hold ST7735 LCD reset GPIO%d low for %d ms while power stabilizes",
+                ST7735_LCD_GPIO_RST, ST7735_LCD_POWER_STABILIZE_DELAY_MS);
+            vTaskDelay(pdMS_TO_TICKS(ST7735_LCD_POWER_STABILIZE_DELAY_MS));
+            gpio_set_level(ST7735_LCD_GPIO_RST, 1);
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
 #endif
     }
 
@@ -715,159 +856,152 @@ private:
     }
 
     void ClearDisplaysToBlack() {
-        ClearPanelToBlack(lcd_panel1);
-        ClearPanelToBlack(lcd_panel2);
+        ClearPanelToBlack(lcd_panel1_);
+        ClearPanelToBlack(lcd_panel2_);
+    }
+
+    void SetPanelOn(esp_lcd_panel_handle_t panel, bool on) {
+        if (panel == nullptr) {
+            return;
+        }
+
+        esp_err_t err = esp_lcd_panel_disp_on_off(panel, on);
+        if (err == ESP_ERR_NOT_SUPPORTED) {
+            ESP_LOGW(TAG, "Panel does not support disp_on_off; assuming ON");
+            return;
+        }
+        ESP_ERROR_CHECK(err);
     }
 
     void SetDisplaysOn(bool on) {
-        if (lcd_panel1 != nullptr) {
-            ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(lcd_panel1, on));
-        }
-        if (lcd_panel2 != nullptr) {
-            ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(lcd_panel2, on));
-        }
+        SetPanelOn(lcd_panel1_, on);
+        SetPanelOn(lcd_panel2_, on);
     }
 
-    // GC9A01-SPI1��ʼ��-������ʾС��
-    void InitializeSpiEye1() {
-        const spi_bus_config_t buscfg = {       
-            .mosi_io_num = GC9A01_SPI1_LCD_GPIO_MOSI,
-            .miso_io_num = GPIO_NUM_NC,
-            .sclk_io_num = GC9A01_SPI1_LCD_GPIO_SCLK,
-            .quadwp_io_num = GPIO_NUM_NC,
-            .quadhd_io_num = GPIO_NUM_NC,
-            .max_transfer_sz = GC9A01_LCD_H_RES * GC9A01_LCD_V_RES * sizeof(uint16_t),
-        };
-        ESP_ERROR_CHECK(spi_bus_initialize(GC9A01_LCD_SPI1_NUM, &buscfg, SPI_DMA_CH_AUTO));
+    void InitializeSpiDisplay(spi_host_device_t host, gpio_num_t sclk, gpio_num_t mosi) {
+        spi_bus_config_t buscfg = {};
+        buscfg.mosi_io_num = mosi;
+        buscfg.miso_io_num = GPIO_NUM_NC;
+        buscfg.sclk_io_num = sclk;
+        buscfg.quadwp_io_num = GPIO_NUM_NC;
+        buscfg.quadhd_io_num = GPIO_NUM_NC;
+        buscfg.max_transfer_sz = DISPLAY_WIDTH * DISPLAY_HEIGHT * sizeof(uint16_t);
+        ESP_ERROR_CHECK(spi_bus_initialize(host, &buscfg, SPI_DMA_CH_AUTO));
     }
 
-    // GC9A01-SPI1��ʼ��-������ʾС��
-    void InitializeGc9a01DisplayEye1() {
-        ESP_LOGI(TAG, "Init GC9A01 display1");
+    void InitializeSt7735Panel(spi_host_device_t host, gpio_num_t dc, gpio_num_t cs, bool mirror_x,
+                               esp_lcd_panel_io_handle_t* lcd_io,
+                               esp_lcd_panel_handle_t* lcd_panel) {
+        esp_lcd_panel_io_spi_config_t io_config = {};
+        io_config.cs_gpio_num = cs;
+        io_config.dc_gpio_num = dc;
+        io_config.spi_mode = ST7735_LCD_SPI_MODE;
+        io_config.pclk_hz = ST7735_LCD_PIXEL_CLK_HZ;
+        io_config.trans_queue_depth = 10;
+        io_config.lcd_cmd_bits = ST7735_LCD_CMD_BITS;
+        io_config.lcd_param_bits = ST7735_LCD_PARAM_BITS;
+        ESP_ERROR_CHECK(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)host, &io_config, lcd_io));
 
-        ESP_LOGI(TAG, "Install panel IO1");
-        const esp_lcd_panel_io_spi_config_t io_config = {
-            .cs_gpio_num = GC9A01_SPI1_LCD_GPIO_CS,
-            .dc_gpio_num = GC9A01_SPI1_LCD_GPIO_DC,
-            .spi_mode = 0,
-            .pclk_hz = GC9A01_LCD_PIXEL_CLK_HZ,
-            .trans_queue_depth = 10,
-            .lcd_cmd_bits = GC9A01_LCD_CMD_BITS,
-            .lcd_param_bits = GC9A01_LCD_PARAM_BITS,
-        };
-        esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)GC9A01_LCD_SPI1_NUM, &io_config, &lcd_io1);
+        esp_lcd_panel_dev_config_t panel_config = {};
+        panel_config.reset_gpio_num = GPIO_NUM_NC;
+        panel_config.rgb_ele_order = ST7735_LCD_RGB_ORDER;
+        panel_config.bits_per_pixel = ST7735_LCD_BITS_PER_PIXEL;
+        panel_config.data_endian = ST7735_LCD_DATA_ENDIAN;
 
-        ESP_LOGI(TAG, "Install LCD1 driver");
-        esp_lcd_panel_dev_config_t panel_config = {
-            .reset_gpio_num = GC9A01_SPI1_LCD_GPIO_RST,
-            .color_space = GC9A01_LCD_COLOR_SPACE,
-            .bits_per_pixel = GC9A01_LCD_BITS_PER_PIXEL,
-        };
-        panel_config.rgb_endian = LCD_RGB_ENDIAN_BGR;
-        esp_lcd_new_panel_gc9a01(lcd_io1, &panel_config, &lcd_panel1);
-        
-        esp_lcd_panel_reset(lcd_panel1);
-        esp_lcd_panel_init(lcd_panel1);
-        // 0.99寸 128x128 屏幕不需要偏移（硬件已居中）
-        esp_lcd_panel_set_gap(lcd_panel1, 0, 0);
-        esp_lcd_panel_invert_color(lcd_panel1, true);
-        esp_lcd_panel_disp_on_off(lcd_panel1, false);
+        // ESP-IDF's ST7789 panel driver is also used by the existing boards for ST7735 SPI panels.
+        ESP_ERROR_CHECK(esp_lcd_new_panel_st7789(*lcd_io, &panel_config, lcd_panel));
+        ESP_ERROR_CHECK(esp_lcd_panel_reset(*lcd_panel));
+        ESP_ERROR_CHECK(esp_lcd_panel_st7735p_boe_init(*lcd_io));
+        ESP_ERROR_CHECK(esp_lcd_panel_invert_color(*lcd_panel, DISPLAY_INVERT_COLOR));
+        ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(*lcd_panel, DISPLAY_SWAP_XY));
+        ESP_ERROR_CHECK(esp_lcd_panel_mirror(*lcd_panel, mirror_x, DISPLAY_MIRROR_Y));
+        SetPanelOn(*lcd_panel, false);
     }
 
-    // GC9A01-SPI2��ʼ��-������ʾħ��
-    void InitializeSpiEye2() {
-        const spi_bus_config_t buscfg = {       
-            .mosi_io_num = GC9A01_SPI2_LCD_GPIO_MOSI,
-            .miso_io_num = GPIO_NUM_NC,
-            .sclk_io_num = GC9A01_SPI2_LCD_GPIO_SCLK,
-            .quadwp_io_num = GPIO_NUM_NC,
-            .quadhd_io_num = GPIO_NUM_NC,
-            .max_transfer_sz = GC9A01_LCD_H_RES * GC9A01_LCD_V_RES * sizeof(uint16_t),
-        };
-        ESP_ERROR_CHECK(spi_bus_initialize(GC9A01_LCD_SPI2_NUM, &buscfg, SPI_DMA_CH_AUTO));
-    }
-
-    // GC9A01-SPI2��ʼ��-������ʾħ��
-    void InitializeGc9a01DisplayEye2() {
-        ESP_LOGI(TAG, "Init GC9A01 display2");
-
-        ESP_LOGI(TAG, "Install panel IO2");
-        const esp_lcd_panel_io_spi_config_t io_config = {
-            .cs_gpio_num = GC9A01_SPI2_LCD_GPIO_CS,
-            .dc_gpio_num = GC9A01_SPI2_LCD_GPIO_DC,
-            .spi_mode = 0,
-            .pclk_hz = GC9A01_LCD_PIXEL_CLK_HZ,
-            .trans_queue_depth = 10,
-            .lcd_cmd_bits = GC9A01_LCD_CMD_BITS,
-            .lcd_param_bits = GC9A01_LCD_PARAM_BITS,
-        };
-        esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)GC9A01_LCD_SPI2_NUM, &io_config, &lcd_io2);
-
-        ESP_LOGI(TAG, "Install LCD2 driver");
-        esp_lcd_panel_dev_config_t panel_config = {
-            .reset_gpio_num = GC9A01_SPI2_LCD_GPIO_RST,
-            .color_space = GC9A01_LCD_COLOR_SPACE,
-            .bits_per_pixel = GC9A01_LCD_BITS_PER_PIXEL
-        };
-        panel_config.rgb_endian = LCD_RGB_ENDIAN_BGR;
-        esp_lcd_new_panel_gc9a01(lcd_io2, &panel_config, &lcd_panel2);
-        esp_lcd_panel_reset(lcd_panel2);
-        esp_lcd_panel_init(lcd_panel2);
-        // 0.99寸 128x128 屏幕不需要偏移（硬件已居中）
-        esp_lcd_panel_set_gap(lcd_panel2, 0, 0);
-        esp_lcd_panel_invert_color(lcd_panel2, true);
-        // 水平镜像，实现双眼对称显示（左眼正常，右眼镜像）
-        esp_lcd_panel_mirror(lcd_panel2, true, false);
-        esp_lcd_panel_disp_on_off(lcd_panel2, false);
-    }
-
-    // 初始化双屏
-    void InitializeDualScreenEye(){
-        InitializeSpiEye1();
-        InitializeGc9a01DisplayEye1();
-
-        if (CameraOverlapsLcd2Pins()) {
-            ESP_LOGW(TAG, "LCD2 pins overlap with camera DVP pins; initialize LCD1 only");
-            ClearPanelToBlack(lcd_panel1);
-            display_ = new SpiLcdDisplay(
-                lcd_io1, lcd_panel1,
-                DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
-                DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY
-            );
-            vTaskDelay(pdMS_TO_TICKS(GC9A01_LCD_FIRST_FRAME_DELAY_MS));
-            SetDisplaysOn(true);
-            return;
+    void InitializeDualSt7735ScreenEye() {
+        if (LcdPinsOverlapCameraPins()) {
+            ESP_LOGW(TAG, "LCD pins overlap with camera DVP pins; initializing dual LCD as requested");
         }
 
-        InitializeSpiEye2();
-        InitializeGc9a01DisplayEye2();
+        InitializeSpiDisplay(ST7735_LCD_SPI_NUM, ST7735_LCD_GPIO_SCLK, ST7735_LCD_GPIO_MOSI);
+        InitializeSt7735Panel(ST7735_LCD_SPI_NUM, ST7735_LCD_GPIO_DC, ST7735_LCD_GPIO_CS1,
+                              DISPLAY_MIRROR_X, &lcd_io1_, &lcd_panel1_);
+
+        InitializeSt7735Panel(ST7735_LCD_SPI_NUM, ST7735_LCD_GPIO_DC, ST7735_LCD_GPIO_CS2,
+                              !DISPLAY_MIRROR_X, &lcd_io2_, &lcd_panel2_);
+
         ClearDisplaysToBlack();
 
-        // 创建双眼 GIF 显示对象（自动初始化 GIF 表情和全屏显示）
         display_ = new DualEyeDisplay(
-            lcd_io1, lcd_panel1,
-            lcd_io2, lcd_panel2,
+            lcd_io1_, lcd_panel1_,
+            lcd_io2_, lcd_panel2_,
             DISPLAY_WIDTH, DISPLAY_HEIGHT, DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y,
             DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY
         );
-        vTaskDelay(pdMS_TO_TICKS(GC9A01_LCD_FIRST_FRAME_DELAY_MS));
+        vTaskDelay(pdMS_TO_TICKS(ST7735_LCD_FIRST_FRAME_DELAY_MS));
         SetDisplaysOn(true);
     }
 
-    void InitializeTouchButton() {
-        if (IsCameraPin(GPIO_NUM_13) || IsCameraPin(GPIO_NUM_14)) {
-            ESP_LOGW(TAG, "Skip touch buttons because their GPIOs overlap with camera DVP pins");
+    void StartTouchRestoreTimer() {
+        if (touch_restore_timer_ == nullptr) {
             return;
         }
 
-        ESP_LOGI(TAG, "InitializeTouchButton called");
+        esp_timer_stop(touch_restore_timer_);
+        esp_timer_start_once(touch_restore_timer_, 5 * 1000 * 1000);
+    }
+
+    void InitializeTouchRestoreTimer() {
+        if (touch_restore_timer_ != nullptr) {
+            return;
+        }
+
+        esp_timer_create_args_t timer_args = {
+            .callback = [](void* arg) {
+                Application::GetInstance().TriggerEmotionRestore();
+            },
+            .arg = this,
+            .dispatch_method = ESP_TIMER_TASK,
+            .name = "touch_restore",
+            .skip_unhandled_events = true,
+        };
+        ESP_ERROR_CHECK(esp_timer_create(&timer_args, &touch_restore_timer_));
+    }
+
+    void InitializeTouchButton() {
+        if (TOUCH_BUTTON_GPIO == GPIO_NUM_NC) {
+            return;
+        }
+        if (IsCameraPin(TOUCH_BUTTON_GPIO)) {
+            ESP_LOGW(TAG, "Skip touch button because GPIO%d overlaps with camera DVP pins", TOUCH_BUTTON_GPIO);
+            return;
+        }
+
+        InitializeTouchRestoreTimer();
         if (!touch_button_) {
-            ESP_LOGI(TAG, "Creating TouchButton instance");
-            touch_button_ = std::make_unique<TouchButton>();
-            ESP_LOGI(TAG, "TouchButton created, starting monitor task");
-            // �������������ݼ��
-            // TouchButton::StartTouchPadMonitor(1000);
-            ESP_LOGI(TAG, "Monitor task start requested");
+            touch_button_ = std::make_unique<Button>(
+                TOUCH_BUTTON_GPIO,
+                TOUCH_BUTTON_ACTIVE_HIGH,
+                TOUCH_BUTTON_LONG_PRESS_MS);
+
+            touch_button_->OnClick([this]() {
+                auto& app = Application::GetInstance();
+                app.Schedule([this, &app]() {
+                    app.SetFunnyEmotion();
+                    StartTouchRestoreTimer();
+                });
+            });
+
+            touch_button_->OnLongPress([this]() {
+                auto& app = Application::GetInstance();
+                app.Schedule([this, &app]() {
+                    app.SetHappyEmotion();
+                    StartTouchRestoreTimer();
+                });
+            });
+
+            ESP_LOGI(TAG, "Touch button initialized on GPIO%d (active %s)",
+                TOUCH_BUTTON_GPIO, TOUCH_BUTTON_ACTIVE_HIGH ? "high" : "low");
         } else {
             ESP_LOGI(TAG, "TouchButton already exists");
         }
@@ -915,7 +1049,7 @@ private:
     }
 
     void InitializeNfc() {
-        nfc_ = new Pn532Nfc(i2c_bus_, NFC_I2C_ADDR, NFC_RESET_PIN);
+        nfc_ = new Mfrc522Nfc(i2c_bus_, NFC_I2C_ADDR, NFC_RESET_PIN);
         if (!nfc_->Initialize()) {
             ESP_LOGW(TAG, "NFC is not ready; tools will retry when called");
         }
@@ -925,23 +1059,22 @@ private:
         cJSON* root = cJSON_CreateObject();
         if (nfc_ == nullptr || !nfc_->Initialize()) {
             cJSON_AddBoolToObject(root, "ready", false);
-            cJSON_AddStringToObject(root, "error", "PN532 not detected");
+            cJSON_AddStringToObject(root, "error", "MFRC522 not detected");
             return root;
         }
 
-        uint32_t version = 0;
+        uint8_t version = 0;
         if (!nfc_->GetFirmwareVersion(version)) {
             cJSON_AddBoolToObject(root, "ready", false);
-            cJSON_AddStringToObject(root, "error", "Failed to read PN532 firmware");
+            cJSON_AddStringToObject(root, "error", "Failed to read MFRC522 version");
             return root;
         }
 
         cJSON_AddBoolToObject(root, "ready", true);
-        cJSON_AddStringToObject(root, "chip", "PN532");
-        cJSON_AddNumberToObject(root, "ic", (version >> 24) & 0xFF);
-        cJSON_AddNumberToObject(root, "version", (version >> 16) & 0xFF);
-        cJSON_AddNumberToObject(root, "revision", (version >> 8) & 0xFF);
-        cJSON_AddNumberToObject(root, "support", version & 0xFF);
+        cJSON_AddStringToObject(root, "chip", "MFRC522");
+        cJSON_AddNumberToObject(root, "raw_version", version);
+        cJSON_AddNumberToObject(root, "ic", (version >> 4) & 0x0F);
+        cJSON_AddNumberToObject(root, "version", version & 0x0F);
         return root;
     }
 
@@ -949,11 +1082,11 @@ private:
         cJSON* root = cJSON_CreateObject();
         if (nfc_ == nullptr || !nfc_->Initialize()) {
             cJSON_AddBoolToObject(root, "ready", false);
-            cJSON_AddStringToObject(root, "error", "PN532 not detected");
+            cJSON_AddStringToObject(root, "error", "MFRC522 not detected");
             return root;
         }
 
-        Pn532Nfc::TagInfo tag;
+        Mfrc522Nfc::TagInfo tag;
         if (!nfc_->ReadPassiveTargetUid(tag, timeout_ms)) {
             cJSON_AddBoolToObject(root, "ready", false);
             cJSON_AddStringToObject(root, "error", "Failed to scan NFC tag");
@@ -983,14 +1116,14 @@ private:
         auto& mcp_server = McpServer::GetInstance();
 
         mcp_server.AddTool("self.nfc.get_firmware",
-            "Get PN532 NFC reader firmware information.",
+            "Get MFRC522 NFC reader version information.",
             PropertyList(),
             [this](const PropertyList& properties) -> ReturnValue {
                 return CreateNfcFirmwareJson();
             });
 
         mcp_server.AddTool("self.nfc.read_uid",
-            "Scan an ISO14443A NFC card and return its UID.",
+            "Scan an ISO14443A NFC card with MFRC522 and return its UID.",
             PropertyList({
                 Property("timeout_ms", kPropertyTypeInteger, 1000, 100, 5000)
             }),
@@ -1002,11 +1135,13 @@ private:
 
 public:
     DoitAiEyeVisionBoard() : DualNetworkBoard(ML307_TX_PIN, ML307_RX_PIN, GPIO_NUM_NC, 0),  // 默认使用 WiFi 模式 (0=WiFi, 1=4G)
-        boot_button_(BOOT_BUTTON_GPIO, false, 3000) {  // GPIO46, 上拉(active_low=false), 长按3秒
+        boot_button_(BOOT_BUTTON_GPIO, false, POWER_BUTTON_LONG_PRESS_MS) {
 
         // 修复 IO6/IO7 上电默认 JTAG 功能导致的 I2S 信号冲突
         gpio_reset_pin(AUDIO_I2S_GPIO_DOUT);
         gpio_reset_pin(AUDIO_I2S_GPIO_WS);
+
+        InitializePowerHold();
 
         // Initialize I2C bus first (required for ES8311)
         InitializeI2c();
@@ -1014,9 +1149,8 @@ public:
         InitializeButtons();
         InitializeBatteryMonitor();
         InitializeHibernationTimer();
-        lcd_mutex_init();
         DelayDisplayStartupForPowerStabilize();
-        InitializeDualScreenEye();
+        InitializeDualSt7735ScreenEye();
         InitializeCamera();
         // ESP_LOGW(TAG, "Dual screen initialization disabled due to pin conflict with Audio");
         
