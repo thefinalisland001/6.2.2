@@ -94,6 +94,8 @@ private:
     esp_lcd_panel_io_handle_t panel_io2_ = nullptr;
     esp_lcd_panel_handle_t panel2_ = nullptr;
     static void dual_screen_flush_callback(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map);
+    static bool on_panel1_trans_done(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_io_event_data_t *edata, void *user_ctx);
+    static bool on_panel2_trans_done(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_io_event_data_t *edata, void *user_ctx);
 };
 
 #endif // LCD_DISPLAY_H

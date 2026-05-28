@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "driver/gpio.h"
+#include "driver/i2c_master.h"
 #include "driver/rtc_io.h"
 #include "esp_check.h"
 #include "esp_err.h"
@@ -87,6 +88,70 @@ static esp_err_t configure_power_hold(void)
     ESP_RETURN_ON_ERROR(gpio_set_level(gpio, 1), TAG, "set GPIO%d high failed", gpio);
     ESP_LOGI(TAG, "GPIO%d is HIGH: power hold enabled", gpio);
     return ESP_OK;
+}
+
+static esp_err_t probe_gc2145_i2c(void)
+{
+    i2c_master_bus_config_t bus_cfg = {
+        .i2c_port = I2C_NUM_0,
+        .sda_io_num = CAMERA_PIN_SIOD,
+        .scl_io_num = CAMERA_PIN_SIOC,
+        .clk_source = I2C_CLK_SRC_DEFAULT,
+        .glitch_ignore_cnt = 7,
+        .flags = { .enable_internal_pullup = true },
+    };
+    i2c_master_bus_handle_t bus;
+    esp_err_t err = i2c_new_master_bus(&bus_cfg, &bus);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "I2C bus init failed for camera probe");
+        return err;
+    }
+
+    i2c_device_config_t dev_cfg = {
+        .dev_addr_length = I2C_ADDR_BIT_LEN_7,
+        .device_address = 0x3C,
+        .scl_speed_hz = 100000,
+    };
+    i2c_master_dev_handle_t dev;
+    err = i2c_master_bus_add_device(bus, &dev_cfg, &dev);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "I2C add device failed for GC2145 probe");
+        i2c_del_master_bus(bus);
+        return err;
+    }
+
+    uint8_t reg = 0xF0;
+    uint8_t chip_id_high = 0;
+    err = i2c_master_transmit_receive(dev, &reg, 1, &chip_id_high, 1, 10);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "I2C read GC2145 reg 0xF0 failed — sensor not responding at addr 0x3C");
+        ESP_LOGE(TAG, "Hardware check: verify SDA(GPIO%d) SCL(GPIO%d) wiring and camera power", CAMERA_PIN_SIOD, CAMERA_PIN_SIOC);
+        i2c_master_bus_rm_device(dev);
+        i2c_del_master_bus(bus);
+        return err;
+    }
+
+    reg = 0xF1;
+    uint8_t chip_id_low = 0;
+    err = i2c_master_transmit_receive(dev, &reg, 1, &chip_id_low, 1, 10);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "I2C read GC2145 reg 0xF1 failed");
+        i2c_master_bus_rm_device(dev);
+        i2c_del_master_bus(bus);
+        return err;
+    }
+
+    i2c_master_bus_rm_device(dev);
+    i2c_del_master_bus(bus);
+
+    ESP_LOGI(TAG, "GC2145 Chip ID: 0x%02X%02X (expected 0x2145)", chip_id_high, chip_id_low);
+    if (chip_id_high == 0x21 && chip_id_low == 0x45) {
+        ESP_LOGI(TAG, "GC2145 sensor detected — hardware connection OK");
+        return ESP_OK;
+    } else {
+        ESP_LOGW(TAG, "GC2145 chip ID mismatch — unexpected sensor or comm error");
+        return ESP_FAIL;
+    }
 }
 
 static esp_err_t init_camera_video(void)
@@ -272,6 +337,7 @@ void app_main(void)
     ESP_ERROR_CHECK(configure_power_hold());
     ESP_LOGI(TAG, "Camera-only test booted. LCD/audio/network/buttons are not initialized.");
 
+    ESP_LOGI(TAG, "Initializing GC2145 camera via esp_video (auto-detect enabled)...");
     esp_err_t err = init_camera_video();
     if (err == ESP_OK) {
         int video_fd = open(ESP_VIDEO_DVP_DEVICE_NAME, O_RDWR);
@@ -287,9 +353,14 @@ void app_main(void)
         }
     }
 
-    ESP_LOGE(TAG, "Camera-only test stopped: %s", esp_err_to_name(err));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Camera init failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "Check: SDA=GPIO%d SCL=GPIO%d, camera power, DVP pins", CAMERA_PIN_SIOD, CAMERA_PIN_SIOC);
+    }
+
+    ESP_LOGI(TAG, "Camera test ended. Entering heartbeat loop.");
     while (true) {
-        ESP_LOGI(TAG, "Camera-only heartbeat; power hold still HIGH");
+        ESP_LOGI(TAG, "Camera heartbeat; power hold still HIGH");
         vTaskDelay(pdMS_TO_TICKS(2000));
     }
 }

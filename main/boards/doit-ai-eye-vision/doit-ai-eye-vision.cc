@@ -892,6 +892,9 @@ private:
     void InitializeSt7735Panel(spi_host_device_t host, gpio_num_t dc, gpio_num_t cs, bool mirror_x,
                                esp_lcd_panel_io_handle_t* lcd_io,
                                esp_lcd_panel_handle_t* lcd_panel) {
+        if (cs == GPIO_NUM_0) {
+            ESP_LOGW(TAG, "LCD CS is GPIO0 — a strapping pin. If pulled LOW at reset, ESP32-S3 enters download mode.");
+        }
         esp_lcd_panel_io_spi_config_t io_config = {};
         io_config.cs_gpio_num = cs;
         io_config.dc_gpio_num = dc;

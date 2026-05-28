@@ -294,9 +294,11 @@ MipiLcdDisplay::MipiLcdDisplay(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel
 struct dual_screen_data_t {
     esp_lcd_panel_handle_t panel1;
     esp_lcd_panel_handle_t panel2;
+    lv_display_t *disp;
+    std::atomic<int> dma_pending{0};
 };
 
-// ˫��ˢ�»ص�����
+// DMA-synchronized dual-screen flush: lv_disp_flush_ready deferred to on_panel1_trans_done/on_panel2_trans_done
 void DualScreenDisplay::dual_screen_flush_callback(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
     assert(disp != NULL);
     dual_screen_data_t *screen_data = (dual_screen_data_t *)lv_display_get_user_data(disp);
@@ -304,7 +306,11 @@ void DualScreenDisplay::dual_screen_flush_callback(lv_display_t *disp, const lv_
     assert(screen_data->panel1 != NULL);
     assert(screen_data->panel2 != NULL);
 
-    // �����ֽ���RGB565��
+    // Wait for previous flush DMA to complete (safety, normally should not block)
+    while (screen_data->dma_pending.load() > 0) {
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+
     size_t len = lv_area_get_size(area);
     lv_draw_sw_rgb565_swap(px_map, len);
 
@@ -313,12 +319,36 @@ void DualScreenDisplay::dual_screen_flush_callback(lv_display_t *disp, const lv_
     const int y_start = area->y1;
     const int y_end = area->y2;
 
-    // ͬʱˢ�µ�������Ļ
-    esp_lcd_panel_draw_bitmap(screen_data->panel1, x_start, y_start, x_end + 1, y_end + 1, px_map);
-    esp_lcd_panel_draw_bitmap(screen_data->panel2, x_start, y_start, x_end + 1, y_end + 1, px_map);
+    screen_data->dma_pending = 2;
 
-    // ֪ͨ LVGL ˢ�����
-    lv_disp_flush_ready(disp);
+    esp_err_t ret1 = esp_lcd_panel_draw_bitmap(screen_data->panel1, x_start, y_start, x_end + 1, y_end + 1, px_map);
+    esp_err_t ret2 = esp_lcd_panel_draw_bitmap(screen_data->panel2, x_start, y_start, x_end + 1, y_end + 1, px_map);
+    if (ret1 != ESP_OK || ret2 != ESP_OK) {
+        ESP_LOGE(TAG, "draw_bitmap failed: panel1=%s panel2=%s", esp_err_to_name(ret1), esp_err_to_name(ret2));
+        // Decrement pending count for failed DMAs so flush can proceed
+        if (ret1 != ESP_OK) screen_data->dma_pending--;
+        if (ret2 != ESP_OK) screen_data->dma_pending--;
+        if (screen_data->dma_pending.load() == 0) {
+            lv_disp_flush_ready(disp);
+        }
+    }
+}
+
+static void dual_screen_flush_done(lv_display_t *disp) {
+    dual_screen_data_t *screen_data = (dual_screen_data_t *)lv_display_get_user_data(disp);
+    if (screen_data->dma_pending.fetch_sub(1) == 1) {
+        lv_disp_flush_ready(disp);
+    }
+}
+
+bool DualScreenDisplay::on_panel1_trans_done(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_io_event_data_t *edata, void *user_ctx) {
+    dual_screen_flush_done((lv_display_t *)user_ctx);
+    return true;
+}
+
+bool DualScreenDisplay::on_panel2_trans_done(esp_lcd_panel_io_handle_t panel_io, esp_lcd_panel_io_event_data_t *edata, void *user_ctx) {
+    dual_screen_flush_done((lv_display_t *)user_ctx);
+    return true;
 }
 
 DualScreenDisplay::DualScreenDisplay(esp_lcd_panel_io_handle_t panel_io1, esp_lcd_panel_handle_t panel1,
@@ -377,9 +407,24 @@ DualScreenDisplay::DualScreenDisplay(esp_lcd_panel_io_handle_t panel_io1, esp_lc
     }
 
     // ����˫��ˢ��
+        // Register DMA-completion callbacks on both panel IOs to synchronize lv_disp_flush_ready
+    {
+        const esp_lcd_panel_io_callbacks_t cbs = {
+            .on_color_trans_done = on_panel1_trans_done,
+        };
+        esp_lcd_panel_io_register_event_callbacks(panel_io_, &cbs, display_);
+    }
+    {
+        const esp_lcd_panel_io_callbacks_t cbs2 = {
+            .on_color_trans_done = on_panel2_trans_done,
+        };
+        esp_lcd_panel_io_register_event_callbacks(panel_io2_, &cbs2, display_);
+    }
+
     dual_screen_data_t *screen_data = new dual_screen_data_t;
     screen_data->panel1 = panel_;
     screen_data->panel2 = panel2_;
+    screen_data->disp = display_;
     lv_display_set_user_data(display_, screen_data);
     lv_display_set_flush_cb(display_, dual_screen_flush_callback);
     if (offset_x || offset_y) {
