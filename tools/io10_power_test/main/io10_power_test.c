@@ -49,7 +49,8 @@ static esp_err_t configure_output_gpio(gpio_num_t gpio)
     };
     ESP_RETURN_ON_ERROR(gpio_config(&cfg), TAG, "configure output GPIO%d failed", gpio);
 
-    if (rtc_gpio_is_valid_gpio(gpio)) {
+    if (rtc_gpio_is_valid_gpio(gpio))
+    {
         rtc_gpio_hold_dis(gpio);
     }
 
@@ -78,7 +79,8 @@ static void power_off(gpio_num_t output_gpio)
     ESP_LOGW(TAG, "Long press detected: release GPIO%d to power off", output_gpio);
     gpio_set_level(output_gpio, 0);
 
-    if (rtc_gpio_is_valid_gpio(output_gpio)) {
+    if (rtc_gpio_is_valid_gpio(output_gpio))
+    {
         rtc_gpio_set_level(output_gpio, 0);
         rtc_gpio_hold_en(output_gpio);
     }
@@ -108,41 +110,53 @@ void app_main(void)
     int click_count = 0;
     bool long_press_fired = false;
 
-    while (true) {
+    while (true)
+    {
         const int64_t now = uptime_ms();
         const bool raw_pressed = gpio_get_level(input_gpio) == BUTTON_ACTIVE_LEVEL;
 
-        if (raw_pressed != last_raw_pressed) {
+        if (raw_pressed != last_raw_pressed)
+        {
             last_raw_pressed = raw_pressed;
             last_raw_change_ms = now;
         }
 
-        if (raw_pressed != stable_pressed && now - last_raw_change_ms >= DEBOUNCE_MS) {
+        if (raw_pressed != stable_pressed && now - last_raw_change_ms >= DEBOUNCE_MS)
+        {
             stable_pressed = raw_pressed;
             ESP_LOGI(TAG, "GPIO%d=%d", input_gpio, gpio_get_level(input_gpio));
 
-            if (stable_pressed) {
+            if (stable_pressed)
+            {
                 press_start_ms = now;
                 long_press_fired = false;
-            } else {
-                if (!long_press_fired) {
+            }
+            else
+            {
+                if (!long_press_fired)
+                {
                     click_count++;
-                    if (click_count == 2) {
+                    if (click_count == 2)
+                    {
                         ESP_LOGI(TAG, "GPIO%d double click: custom action placeholder", input_gpio);
                         click_count = 0;
-                    } else {
+                    }
+                    else
+                    {
                         last_release_ms = now;
                     }
                 }
             }
         }
 
-        if (stable_pressed && !long_press_fired && now - press_start_ms >= LONG_PRESS_MS) {
+        if (stable_pressed && !long_press_fired && now - press_start_ms >= LONG_PRESS_MS)
+        {
             long_press_fired = true;
             power_off(output_gpio);
         }
 
-        if (click_count == 1 && now - last_release_ms > DOUBLE_CLICK_GAP_MS) {
+        if (click_count == 1 && now - last_release_ms > DOUBLE_CLICK_GAP_MS)
+        {
             ESP_LOGI(TAG, "GPIO%d single click", input_gpio);
             click_count = 0;
         }
