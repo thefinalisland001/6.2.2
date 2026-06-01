@@ -1,9 +1,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mman.h>
@@ -12,6 +14,7 @@
 
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
+#include "driver/ledc.h"
 #include "driver/rtc_io.h"
 #include "esp_check.h"
 #include "esp_err.h"
@@ -154,6 +157,39 @@ static esp_err_t probe_gc2145_i2c(void)
     }
 }
 
+/*
+ * GC2145 needs XCLK to activate its digital core.
+ * The DVP driver's esp_cam_ctlr_dvp_init uses gpio_func_sel(PIN_FUNC_GPIO)
+ * which does NOT route the CAM clock to the pin — resulting in a steady
+ * GPIO output instead of a 20 MHz clock.  Use LEDC instead.
+ */
+static void enable_xclk_ledc(void)
+{
+    ESP_LOGI(TAG, "Enabling XCLK %" PRIu32 " Hz on GPIO%d via LEDC...",
+             CAMERA_XCLK_FREQ_HZ, CAMERA_PIN_XCLK);
+
+    ledc_timer_config_t ledc_timer = {
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .duty_resolution = LEDC_TIMER_1_BIT,
+        .timer_num = LEDC_TIMER_0,
+        .freq_hz = CAMERA_XCLK_FREQ_HZ,
+        .clk_cfg = LEDC_AUTO_CLK,
+    };
+    ESP_ERROR_CHECK(ledc_timer_config(&ledc_timer));
+
+    ledc_channel_config_t ledc_channel = {
+        .gpio_num = CAMERA_PIN_XCLK,
+        .speed_mode = LEDC_LOW_SPEED_MODE,
+        .channel = LEDC_CHANNEL_0,
+        .intr_type = LEDC_INTR_DISABLE,
+        .timer_sel = LEDC_TIMER_0,
+        .duty = 1,
+        .hpoint = 0,
+    };
+    ESP_ERROR_CHECK(ledc_channel_config(&ledc_channel));
+    ESP_LOGI(TAG, "XCLK 20MHz output via LEDC [OK]");
+}
+
 static esp_err_t init_camera_video(void)
 {
     esp_cam_ctlr_dvp_pin_config_t dvp_pin_config = {
@@ -232,6 +268,9 @@ static esp_err_t query_camera_format(int video_fd)
     ESP_LOGI(TAG, "Current frame size: %lux%lu", format.fmt.pix.width, format.fmt.pix.height);
     log_fourcc("Current format", format.fmt.pix.pixelformat);
 
+    // Workaround: esp_video G_FMT memcpy overwrites format.type with 0 (driver bug).
+    // Restore it before S_FMT so esp_video_get_stream finds the correct stream.
+    format.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     if (ioctl(video_fd, VIDIOC_S_FMT, &format) != 0) {
         ESP_LOGE(TAG, "VIDIOC_S_FMT failed errno=%d(%s)", errno, strerror(errno));
         return ESP_FAIL;
@@ -240,105 +279,339 @@ static esp_err_t query_camera_format(int video_fd)
     return ESP_OK;
 }
 
-static esp_err_t stream_camera_frames(int video_fd)
+/* ── RGB565 pixel helpers ─────────────────────────────────────────── */
+static inline uint8_t rgb565_r(uint16_t p)  { return (p >> 11) & 0x1f; }   // 0..31
+static inline uint8_t rgb565_g(uint16_t p)  { return (p >> 5)  & 0x3f; }   // 0..63
+static inline uint8_t rgb565_b(uint16_t p)  { return  p        & 0x1f; }   // 0..31
+static inline uint8_t r5_to_r8(uint8_t r)   { return (r << 3) | (r >> 2); }
+static inline uint8_t g6_to_g8(uint8_t g)   { return (g << 2) | (g >> 4); }
+static inline uint8_t b5_to_b8(uint8_t b)   { return (b << 3) | (b >> 2); }
+
+static void log_rgb565_pixel(const char *label, uint16_t p)
 {
+    uint8_t r5 = rgb565_r(p), g6 = rgb565_g(p), b5 = rgb565_b(p);
+    ESP_LOGI(TAG, "%s raw=0x%04X → R=%u G=%u B=%u  (8-bit: R=%u G=%u B=%u)",
+             label, p, r5, g6, b5, r5_to_r8(r5), g6_to_g8(g6), b5_to_b8(b5));
+}
+
+/* ── hex dump helper ──────────────────────────────────────────────── */
+static void hex_dump_bytes(const uint8_t *data, size_t len, const char *title)
+{
+    ESP_LOGI(TAG, "──── %s (%zu bytes) ────", title, len);
+    char line[80];
+    for (size_t offset = 0; offset < len; offset += 16) {
+        size_t pos = 0;
+        pos += snprintf(line + pos, sizeof(line) - pos, "%04zx: ", offset);
+        for (int i = 0; i < 16 && (offset + i) < len; i++) {
+            pos += snprintf(line + pos, sizeof(line) - pos, "%02x ", data[offset + i]);
+        }
+        ESP_LOGI(TAG, "%s", line);
+    }
+}
+
+/* ── frame analysis ────────────────────────────────────────────────── */
+static void analyze_rgb565_frame(const uint8_t *data, size_t len,
+                                  uint32_t width, uint32_t height)
+{
+    ESP_LOGI(TAG, "══════ Frame analysis ══════");
+    ESP_LOGI(TAG, "Resolution: %" PRIu32 "x%" PRIu32 ", byte count: %zu  (expect %" PRIu32 ")",
+             width, height, len, width * height * 2);
+
+    if (len < width * height * 2) {
+        ESP_LOGW(TAG, "Frame shorter than expected — possible DVP signal issue");
+    }
+
+    const uint16_t *pixels = (const uint16_t *)data;
+    size_t pixel_count = len / 2;
+
+    /* ── basic statistics ─────────────────────────── */
+    uint16_t min_val = 0xFFFF, max_val = 0;
+    uint64_t sum = 0;
+    size_t zero_count = 0;
+    size_t max_count = 0;
+    uint32_t hist_r[32] = {0}, hist_g[64] = {0}, hist_b[32] = {0};
+
+    for (size_t i = 0; i < pixel_count; i++) {
+        uint16_t p = pixels[i];
+        if (p < min_val) min_val = p;
+        if (p > max_val) max_val = p;
+        sum += p;
+        if (p == 0x0000) zero_count++;
+        if (p == 0xFFFF) max_count++;
+        hist_r[rgb565_r(p)]++;
+        hist_g[rgb565_g(p)]++;
+        hist_b[rgb565_b(p)]++;
+    }
+
+    uint16_t mean = (uint16_t)(sum / pixel_count);
+
+    ESP_LOGI(TAG, "Pixel count: %zu", pixel_count);
+    ESP_LOGI(TAG, "Raw16 stats: min=0x%04X  max=0x%04X  mean=0x%04X", min_val, max_val, mean);
+    ESP_LOGI(TAG, "Zero pixels (0x0000): %zu (%.1f%%)", zero_count, 100.0 * zero_count / pixel_count);
+    ESP_LOGI(TAG, "Max  pixels (0xFFFF): %zu (%.1f%%)", max_count, 100.0 * max_count / pixel_count);
+
+    /* ── data-validity heuristics ──────────────────── */
+    size_t unique_vals = 0;
+    for (int i = 0; i < 32; i++)  { if (hist_r[i]) unique_vals++; }
+    for (int i = 0; i < 64; i++)  { if (hist_g[i]) unique_vals++; }
+    for (int i = 0; i < 32; i++)  { if (hist_b[i]) unique_vals++; }
+    ESP_LOGI(TAG, "Color diversity: %zu distinct R/G/B levels (out of 128 possible)",
+             unique_vals);
+
+    if (zero_count == pixel_count) {
+        ESP_LOGE(TAG, "► ALL PIXELS ARE ZERO — D0-D7 all stuck LOW, or camera lens capped, or VSYNC/HREF missing");
+        return;
+    }
+    if (max_count == pixel_count) {
+        ESP_LOGE(TAG, "► ALL PIXELS ARE 0xFFFF — D0-D7 all stuck HIGH");
+        return;
+    }
+    if (unique_vals <= 3) {
+        ESP_LOGW(TAG, "► Very few color levels → data looks stuck or not real image data");
+    } else {
+        ESP_LOGI(TAG, "✓ Color diversity looks reasonable for a real image");
+    }
+
+    /* ── sample pixels from a grid ─────────────────── */
+    ESP_LOGI(TAG, "──── Pixel grid sample (every %" PRIu32 " cols × every %" PRIu32 " rows) ────",
+             width / 8, height / 8);
+    uint32_t sx = width / 8;
+    uint32_t sy = height / 8;
+    if (sx < 1) sx = 1;
+    if (sy < 1) sy = 1;
+
+    char grid_line[256];
+    for (uint32_t row = 0; row < height; row += sy) {
+        size_t pos = 0;
+        for (uint32_t col = 0; col < width; col += sx) {
+            uint16_t p = pixels[row * width + col];
+            pos += snprintf(grid_line + pos, sizeof(grid_line) - pos,
+                            "%04X ", p);
+            if (pos > 240) break;
+        }
+        ESP_LOGI(TAG, "row %3" PRIu32 ": %s", row, grid_line);
+        if (row / sy >= 7) break;  // at most 8 rows
+    }
+
+    /* ── center region sample ───────────────────────── */
+    uint32_t cx = width / 2, cy = height / 2;
+    ESP_LOGI(TAG, "──── Center 3×3 pixels around (%" PRIu32 ",%" PRIu32 ") ────", cx, cy);
+    for (int dy = -1; dy <= 1; dy++) {
+        const uint32_t y = cy + dy;
+        if (y >= height) continue;
+        const uint16_t *row_p = pixels + y * width;
+        ESP_LOGI(TAG, "  [%3" PRIu32 "] %04X  %04X  %04X",
+                 y,
+                 row_p[cx - 1], row_p[cx], row_p[cx + 1]);
+        log_rgb565_pixel("  center", row_p[cx]);
+    }
+
+    /* ── per-component stats ────────────────────────── */
+    uint32_t sum_r = 0, sum_g = 0, sum_b = 0;
+    for (size_t i = 0; i < pixel_count; i++) {
+        sum_r += rgb565_r(pixels[i]);
+        sum_g += rgb565_g(pixels[i]);
+        sum_b += rgb565_b(pixels[i]);
+    }
+    uint8_t avg_r5 = (uint8_t)(sum_r / pixel_count);
+    uint8_t avg_g6 = (uint8_t)(sum_g / pixel_count);
+    uint8_t avg_b5 = (uint8_t)(sum_b / pixel_count);
+    ESP_LOGI(TAG, "Average color (5/6/5-bit): R=%u G=%u B=%u", avg_r5, avg_g6, avg_b5);
+    ESP_LOGI(TAG, "Average color (8-bit):    R=%u G=%u B=%u",
+             r5_to_r8(avg_r5), g6_to_g8(avg_g6), b5_to_b8(avg_b5));
+
+    /* ── first 64 pixels hex dump ────────────────────── */
+    hex_dump_bytes(data, len < 128 ? len : 128, "First 128 bytes (64 pixels)");
+}
+
+/* ── PCLK/VSYNC monitor globals ─────────────────────────────────── */
+static volatile int pclk_toggles = 0;
+static volatile int vsync_toggles = 0;
+static volatile bool monitor_running = true;
+
+static void pclk_monitor_task(void *arg)
+{
+    int last_pclk = gpio_get_level(CAMERA_PIN_PCLK);
+    int last_vsync = gpio_get_level(CAMERA_PIN_VSYNC);
+    int last_report_pclk = 0, last_report_vsync = 0;
+    int seconds = 0;
+    while (monitor_running) {
+        int p = gpio_get_level(CAMERA_PIN_PCLK);
+        if (p != last_pclk) { pclk_toggles++; last_pclk = p; }
+        int v = gpio_get_level(CAMERA_PIN_VSYNC);
+        if (v != last_vsync) { vsync_toggles++; last_vsync = v; }
+
+        /* Print live status every ~1 second */
+        int now_sec = xTaskGetTickCount() / configTICK_RATE_HZ;
+        if (now_sec != seconds) {
+            seconds = now_sec;
+            int new_pclk = pclk_toggles - last_report_pclk;
+            int new_vsync = vsync_toggles - last_report_vsync;
+            ESP_LOGI(TAG, "[MONITOR] sec=%d  PCLK toggles=%d (+%d/sec)  VSYNC toggles=%d (+%d/sec)",
+                     seconds, pclk_toggles, new_pclk, vsync_toggles, new_vsync);
+            last_report_pclk = pclk_toggles;
+            last_report_vsync = vsync_toggles;
+        }
+        vTaskDelay(1);
+    }
+    vTaskDelete(NULL);
+}
+
+/* ── capture ONE frame and analyze ────────────────────────────────── */
+static esp_err_t capture_and_analyze(int video_fd,
+                                      uint32_t width, uint32_t height)
+{
+    /*
+     * NOTE: esp_video VFS does NOT implement poll/select, so we use
+     * blocking VIDIOC_DQBUF directly (same approach as esp32_camera.cc).
+     */
+
+    /* Request 2 buffers to keep DVP DMA happy */
     struct v4l2_requestbuffers req = {
-        .count = 1,
+        .count = 2,
         .type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
         .memory = V4L2_MEMORY_MMAP,
     };
-    if (ioctl(video_fd, VIDIOC_REQBUFS, &req) != 0 || req.count == 0) {
-        ESP_LOGE(TAG, "VIDIOC_REQBUFS failed errno=%d(%s), count=%lu", errno, strerror(errno), req.count);
+    if (ioctl(video_fd, VIDIOC_REQBUFS, &req) != 0 || req.count < 2) {
+        ESP_LOGE(TAG, "VIDIOC_REQBUFS failed errno=%d(%s), count=%lu",
+                 errno, strerror(errno), req.count);
         return ESP_FAIL;
     }
 
-    struct v4l2_buffer buffer = {
-        .type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
-        .memory = V4L2_MEMORY_MMAP,
-        .index = 0,
-    };
-    if (ioctl(video_fd, VIDIOC_QUERYBUF, &buffer) != 0) {
-        ESP_LOGE(TAG, "VIDIOC_QUERYBUF failed errno=%d(%s)", errno, strerror(errno));
-        return ESP_FAIL;
+    /* Map both buffers */
+    void *mapped[2] = {NULL, NULL};
+    size_t buf_len[2] = {0, 0};
+    for (int i = 0; i < 2; i++) {
+        struct v4l2_buffer buf = {
+            .type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
+            .memory = V4L2_MEMORY_MMAP,
+            .index = i,
+        };
+        if (ioctl(video_fd, VIDIOC_QUERYBUF, &buf) != 0) {
+            ESP_LOGE(TAG, "VIDIOC_QUERYBUF[%d] failed errno=%d(%s)", i, errno, strerror(errno));
+            goto cleanup;
+        }
+        mapped[i] = mmap(NULL, buf.length, PROT_READ | PROT_WRITE, MAP_SHARED,
+                         video_fd, buf.m.offset);
+        if (mapped[i] == MAP_FAILED || mapped[i] == NULL) {
+            ESP_LOGE(TAG, "mmap[%d] failed errno=%d(%s)", i, errno, strerror(errno));
+            mapped[i] = NULL;
+            goto cleanup;
+        }
+        buf_len[i] = buf.length;
+        ESP_LOGI(TAG, "Buffer %d: len=%zu mapped at %p", i, buf.length, mapped[i]);
+
+        if (ioctl(video_fd, VIDIOC_QBUF, &buf) != 0) {
+            ESP_LOGE(TAG, "VIDIOC_QBUF[%d] failed errno=%d(%s)", i, errno, strerror(errno));
+            goto cleanup;
+        }
     }
 
-    void *mmap_start = mmap(NULL, buffer.length, PROT_READ | PROT_WRITE, MAP_SHARED, video_fd, buffer.m.offset);
-    if (mmap_start == MAP_FAILED || mmap_start == NULL) {
-        ESP_LOGE(TAG, "mmap failed errno=%d(%s)", errno, strerror(errno));
-        return ESP_FAIL;
-    }
-
-    if (ioctl(video_fd, VIDIOC_QBUF, &buffer) != 0) {
-        ESP_LOGE(TAG, "VIDIOC_QBUF failed errno=%d(%s)", errno, strerror(errno));
-        munmap(mmap_start, buffer.length);
-        return ESP_FAIL;
-    }
-
+    /* Start stream */
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     if (ioctl(video_fd, VIDIOC_STREAMON, &type) != 0) {
         ESP_LOGE(TAG, "VIDIOC_STREAMON failed errno=%d(%s)", errno, strerror(errno));
-        munmap(mmap_start, buffer.length);
-        return ESP_FAIL;
+        goto cleanup;
+    }
+    ESP_LOGI(TAG, "Stream started — blocking on DQBUF for first frame...");
+
+    /*
+     * Block until a frame arrives.
+     * If the sensor/DVP is not producing frames, this will hang forever.
+     * The heartbeat log below tells you we're still alive.
+     */
+    struct v4l2_buffer frame = {
+        .type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
+        .memory = V4L2_MEMORY_MMAP,
+    };
+    if (ioctl(video_fd, VIDIOC_DQBUF, &frame) != 0) {
+        ESP_LOGE(TAG, "VIDIOC_DQBUF failed errno=%d(%s)", errno, strerror(errno));
+        ioctl(video_fd, VIDIOC_STREAMOFF, &type);
+        goto cleanup;
     }
 
-    ESP_LOGI(TAG, "Camera stream started");
+    ESP_LOGI(TAG, "✓ Frame captured: index=%u bytesused=%u seq=%u",
+             frame.index, frame.bytesused, frame.sequence);
 
-    uint32_t frames = 0;
-    int64_t start_ms = uptime_ms();
-    while (true) {
-        fd_set read_fds;
-        FD_ZERO(&read_fds);
-        FD_SET(video_fd, &read_fds);
-
-        struct timeval timeout = {
-            .tv_sec = CAPTURE_SELECT_TIMEOUT_MS / 1000,
-            .tv_usec = (CAPTURE_SELECT_TIMEOUT_MS % 1000) * 1000,
-        };
-
-        int ready = select(video_fd + 1, &read_fds, NULL, NULL, &timeout);
-        if (ready < 0) {
-            ESP_LOGE(TAG, "select failed errno=%d(%s)", errno, strerror(errno));
-            break;
-        }
-        if (ready == 0) {
-            ESP_LOGW(TAG, "No camera frame within %d ms", CAPTURE_SELECT_TIMEOUT_MS);
-            continue;
-        }
-
-        struct v4l2_buffer frame = {
-            .type = V4L2_BUF_TYPE_VIDEO_CAPTURE,
-            .memory = V4L2_MEMORY_MMAP,
-        };
-        if (ioctl(video_fd, VIDIOC_DQBUF, &frame) != 0) {
-            ESP_LOGE(TAG, "VIDIOC_DQBUF failed errno=%d(%s)", errno, strerror(errno));
-            break;
-        }
-
-        frames++;
-        if ((frames % 30) == 0) {
-            const int64_t elapsed = uptime_ms() - start_ms;
-            ESP_LOGI(TAG, "Captured %" PRIu32 " frames in %" PRId64 " ms, last bytesused=%lu",
-                     frames, elapsed, frame.bytesused);
-        }
-
-        if (ioctl(video_fd, VIDIOC_QBUF, &frame) != 0) {
-            ESP_LOGE(TAG, "VIDIOC_QBUF failed errno=%d(%s)", errno, strerror(errno));
-            break;
-        }
+    /* Analyze the frame data */
+    if (frame.bytesused > 0 && frame.index < 2 && mapped[frame.index] != NULL) {
+        analyze_rgb565_frame((const uint8_t *)mapped[frame.index],
+                              frame.bytesused, width, height);
+    } else {
+        ESP_LOGE(TAG, "Invalid frame: index=%u bytesused=%u",
+                 frame.index, frame.bytesused);
     }
 
+    /* Stop and report */
     ioctl(video_fd, VIDIOC_STREAMOFF, &type);
-    munmap(mmap_start, buffer.length);
-    return ESP_FAIL;
+
+    monitor_running = false;
+    vTaskDelay(pdMS_TO_TICKS(50));
+    ESP_LOGI(TAG, "PCLK toggles: %d  VSYNC toggles: %d", pclk_toggles, vsync_toggles);
+    if (pclk_toggles > 100) {
+        ESP_LOGI(TAG, "Sensor IS producing PCLK — DVP data path issue");
+    } else {
+        ESP_LOGW(TAG, "Sensor NOT producing PCLK — sensor clock/register issue");
+    }
+
+cleanup:
+    for (int i = 0; i < 2; i++) {
+        if (mapped[i] != NULL) {
+            munmap(mapped[i], buf_len[i]);
+        }
+    }
+    return ESP_OK;
 }
 
 void app_main(void)
 {
+    /* Enable DEBUG logs for all camera/dvp/sensor drivers */
+    esp_log_level_set("camera_only_test", ESP_LOG_DEBUG);
+    esp_log_level_set("dvp_video", ESP_LOG_DEBUG);
+    esp_log_level_set("esp_video_init", ESP_LOG_DEBUG);
+    esp_log_level_set("esp_video", ESP_LOG_DEBUG);
+    esp_log_level_set("gc2145", ESP_LOG_DEBUG);
+    esp_log_level_set("esp_cam_ctlr_dvp", ESP_LOG_DEBUG);
+    esp_log_level_set("cam_sensor", ESP_LOG_DEBUG);
+
     ESP_ERROR_CHECK(configure_power_hold());
     ESP_LOGI(TAG, "Camera-only test booted. LCD/audio/network/buttons are not initialized.");
 
     ESP_LOGI(TAG, "Initializing GC2145 camera via esp_video (auto-detect enabled)...");
     esp_err_t err = init_camera_video();
+
+    /*
+     * esp_video_init overwrites XCLK pin as GPIO_OUTPUT (steady LOW).
+     * Re-apply LEDC XCLK so the sensor actually gets its master clock.
+     */
+    enable_xclk_ledc();
+    vTaskDelay(pdMS_TO_TICKS(10));  /* let the sensor clock stabilize */
+
+    /*
+     * Quick PCLK toggle check (before stream): read GPIO1 many times.
+     * At this point the sensor is configured but streaming not yet enabled,
+     * so PCLK should be steady.
+     */
+    {
+        int last = gpio_get_level(CAMERA_PIN_PCLK);
+        int transitions = 0;
+        for (int i = 0; i < 10000; i++) {
+            int cur = gpio_get_level(CAMERA_PIN_PCLK);
+            if (cur != last) { transitions++; last = cur; }
+        }
+        ESP_LOGI(TAG, "PCLK (pre-stream, 10000 reads): %d transitions, idle=%d",
+                 transitions, last);
+    }
+
+    /*
+     * Background PCLK/VSYNC monitor task — will tell us if the sensor
+     * starts producing sync signals once streaming is enabled.
+     */
+    TaskHandle_t monitor_task = NULL;
+    xTaskCreate(pclk_monitor_task, "pclk_mon", 2048,
+                NULL, tskIDLE_PRIORITY + 2, &monitor_task);
+    vTaskDelay(pdMS_TO_TICKS(100));  /* let the monitor settle */
+    uint32_t cam_width = 0, cam_height = 0;
     if (err == ESP_OK) {
         int video_fd = open(ESP_VIDEO_DVP_DEVICE_NAME, O_RDWR);
         if (video_fd < 0) {
@@ -347,7 +620,16 @@ void app_main(void)
         } else {
             err = query_camera_format(video_fd);
             if (err == ESP_OK) {
-                err = stream_camera_frames(video_fd);
+                /* Read back the negotiated format to get actual width/height */
+                struct v4l2_format fmt = { .type = V4L2_BUF_TYPE_VIDEO_CAPTURE };
+                if (ioctl(video_fd, VIDIOC_G_FMT, &fmt) == 0) {
+                    cam_width = fmt.fmt.pix.width;
+                    cam_height = fmt.fmt.pix.height;
+                    fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;  // workaround driver bug
+                }
+                ESP_LOGI(TAG, "Capturing ONE frame at %" PRIu32 "x%" PRIu32 " for analysis...",
+                         cam_width, cam_height);
+                capture_and_analyze(video_fd, cam_width, cam_height);
             }
             close(video_fd);
         }
