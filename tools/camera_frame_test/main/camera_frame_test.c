@@ -475,6 +475,28 @@ static esp_err_t phase6_capture_one_frame(int fd, int buf_count,
     ESP_LOGI(TAG, "  First %u bytes:", (unsigned)dump_len);
     hexdump(data, dump_len);
 
+    /* 关闭所有日志，通过串口输出纯 hex 帧数据 */
+    esp_log_level_set("*", ESP_LOG_NONE);
+    vTaskDelay(pdMS_TO_TICKS(100));  /* 等日志刷完 */
+
+    write(STDOUT_FILENO, "\n<<<FRAME_START>>>\n", 19);
+    /* 逐行输出 hex (64 hex/行 = 32 bytes) */
+    char hex_buf[130];
+    for (size_t i = 0; i < buf.bytesused; i += 64) {
+        int pos = 0;
+        for (size_t j = i; j < i + 64 && j < buf.bytesused; j++) {
+            hex_buf[pos++] = "0123456789ABCDEF"[data[j] >> 4];
+            hex_buf[pos++] = "0123456789ABCDEF"[data[j] & 0x0F];
+        }
+        hex_buf[pos++] = '\n';
+        write(STDOUT_FILENO, hex_buf, pos);
+    }
+    write(STDOUT_FILENO, "<<<FRAME_END>>>\n", 16);
+
+    esp_log_level_set("*", CONFIG_LOG_DEFAULT_LEVEL);
+    vTaskDelay(pdMS_TO_TICKS(100));
+    ESP_LOGI(TAG, "Frame hex sent (%u bytes)", buf.bytesused);
+
     ESP_LOGI(TAG, "==============================================");
 
     /* 归还 buffer */
