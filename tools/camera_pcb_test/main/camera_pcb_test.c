@@ -54,8 +54,8 @@
 /* 摄像头 DVP */
 #define PIN_CAM_XCLK  GPIO_NUM_2
 #define PIN_CAM_PCLK  GPIO_NUM_1
-#define PIN_CAM_VSYNC GPIO_NUM_43
-#define PIN_CAM_HREF  GPIO_NUM_44
+#define PIN_CAM_VSYNC GPIO_NUM_44  /* VSYNC = IO44 (PCB实际布线) */
+#define PIN_CAM_HREF  GPIO_NUM_43  /* HREF  = IO43 (PCB实际布线) */
 #define PIN_CAM_D0    GPIO_NUM_13
 #define PIN_CAM_D1    GPIO_NUM_8
 #define PIN_CAM_D2    GPIO_NUM_18
@@ -864,7 +864,8 @@ static esp_err_t phase6_full_camera(void)
         ESP_LOGE(TAG, "[FAIL] esp_video_init: %s", esp_err_to_name(err));
         return err;
     }
-    ESP_LOGI(TAG, "[PASS] Camera initialized");
+    ESP_LOGI(TAG, "[PASS] Camera initialized (CAM peripheral provides XCLK)");
+    vTaskDelay(pdMS_TO_TICKS(50)); /* 等待 CAM 外设时钟稳定 */
 
     /* ---- 6b. V4L2 捕获 ---- */
     int video_fd = open(ESP_VIDEO_DVP_DEVICE_NAME, O_RDWR);
@@ -952,7 +953,7 @@ static esp_err_t phase6_full_camera(void)
         ESP_LOGE(TAG, "[FAIL] VIDIOC_STREAMON");
         goto cleanup;
     }
-    ESP_LOGI(TAG, "  Stream ON — waiting for frames (blocking DQBUF)...");
+    ESP_LOGI(TAG, "  Waiting for frames (blocking DQBUF)...");
 
     /* 抓取帧 — 阻塞式 DQBUF（与主项目 esp32_camera.cc 一致） */
     int64_t start_ms = uptime_ms();

@@ -430,25 +430,6 @@ static void phase55_check_gc2145_stream(void) {
     if (ret == ESP_OK) {
         ESP_LOGI(TAG, "GC2145 Reg 0xC2 (output buf): 0x%02X %s",
                  c2_val, (c2_val & 0x10) ? " — DVP output ON ✅" : " — DVP output OFF ❌");
-        /* 如果未使能，尝试写入 */
-        if (!(c2_val & 0x10)) {
-            ESP_LOGW(TAG, "DVP output buffer NOT enabled! Writing 0xC2=0x10...");
-            ret = gc2145_write_reg(i2c_bus_, 0xC2, 0x10);
-            if (ret == ESP_OK) {
-                /* 回读确认 */
-                gc2145_read_reg(i2c_bus_, 0xC2, &c2_val);
-                ESP_LOGI(TAG, "After write, 0xC2=0x%02X", c2_val);
-            }
-        }
-        /* 同样检查 0xF2 */
-        if (f2_val != 0x0F) {
-            ESP_LOGW(TAG, "DVP stream NOT enabled! Writing 0xF2=0x0F...");
-            ret = gc2145_write_reg(i2c_bus_, 0xF2, 0x0F);
-            if (ret == ESP_OK) {
-                gc2145_read_reg(i2c_bus_, 0xF2, &f2_val);
-                ESP_LOGI(TAG, "After write, 0xF2=0x%02X", f2_val);
-            }
-        }
     } else {
         ESP_LOGE(TAG, "Failed to read GC2145 0xC2: %s", esp_err_to_name(ret));
     }
